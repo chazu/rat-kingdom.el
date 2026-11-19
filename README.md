@@ -428,6 +428,15 @@ them; the guard on rat-kingdom's own branches is below. A remote
 with an explicit `pushurl` is not rewritten by Git. For Claude the other
 two layers cover that case.
 
+To read GitHub without `gh`, agents run `rk-gh-read` from the package's
+`bin` directory, which their sessions get first on `PATH`. It runs `gh`
+only when the command is one of `pr view|list|diff|checks|status`,
+`issue view|list|status`, `run view|list`, `repo view`,
+`release view|list`, `search repos|issues|prs|code|commits` and
+`workflow view|list`, and refuses everything else, `api` and `--web`
+included. If you install rat-kingdom with a package manager that copies
+only Lisp files, keep `bin/` with them, or a symbolic link to the source.
+
 For Codex, the environment is the only layer. Codex ignores Claude's tool
 rules, and in full-access mode it never asks permission, so Emacs has
 nothing to refuse. Codex's `gh` is not blocked either, beyond

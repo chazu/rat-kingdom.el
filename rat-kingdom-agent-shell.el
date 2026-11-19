@@ -50,7 +50,9 @@
 ;;    never asks.
 ;;
 ;; Pushing is left to the king's `publish' tool, which runs Git in Emacs
-;; itself (rat-kingdom-git.el).
+;; itself (rat-kingdom-git.el).  For reading GitHub, agents are given
+;; bin/rk-gh-read on their PATH: it runs gh only for an explicit list of
+;; read-only subcommands, such as `pr view', and refuses all others.
 ;;
 ;; Stopping an agent kills its buffer, and with it Claude Code's process,
 ;; so Claude Code's own SessionEnd hooks never run for it.  In their
@@ -251,6 +253,24 @@ pushurl; layers 2 and 3 cover that case.")
   "Claude tool rules every agent's session is started with as denied.
 Deny rules apply in every permission mode, bypass included.")
 
+(defun rat-kingdom-agent-shell-bin-directory ()
+  "Return the package's bin directory, which holds rk-gh-read, or nil.
+rk-gh-read runs gh for read-only queries only, so that agents, denied
+gh, can still read pull requests, issues and CI runs.  The directory
+is looked for beside the file this function was loaded from, and
+beside the source rat-kingdom-agent-shell.el on `load-path', each
+with symbolic links followed, since a package manager may build the
+package elsewhere and link only its Lisp files there."
+  (cl-loop for file in (list (symbol-file 'rat-kingdom-agent-shell-bin-directory
+                                          'defun)
+                             (locate-library "rat-kingdom-agent-shell.el" t))
+           for directory = (and file
+                                (expand-file-name
+                                 "bin" (file-name-directory (file-truename file))))
+           when (and directory
+                     (file-executable-p (expand-file-name "rk-gh-read" directory)))
+           return directory))
+
 (defun rat-kingdom-agent-shell-environment-entries (run-id &optional environment)
   "Return the variables an agent's session for RUN-ID adds to ENVIRONMENT.
 ENVIRONMENT is a list like `process-environment', which it defaults
@@ -259,12 +279,17 @@ GIT_CONFIG_KEY_n and GIT_CONFIG_VALUE_n pairs that make Git rewrite
 every push URL to `rat-kingdom-agent-shell-push-block'.  They are
 numbered after the pairs ENVIRONMENT already has, which are kept.
 Then GH_PROMPT_DISABLED, and RAT_KINGDOM_RUN with RUN-ID, so that
-tools can tell they run in a managed session."
+tools can tell they run in a managed session.  Last, PATH, with
+`rat-kingdom-agent-shell-bin-directory' put before ENVIRONMENT's PATH,
+so that the agent finds rk-gh-read; it is left out if there is no
+such directory."
   (let* ((environment (or environment process-environment))
          (given (getenv-internal "GIT_CONFIG_COUNT" environment))
          (index (if (and given (string-match-p "\\`[0-9]+\\'" given))
                     (string-to-number given)
                   0))
+         (bin (rat-kingdom-agent-shell-bin-directory))
+         (path (getenv-internal "PATH" environment))
          (pairs nil))
     (dolist (prefix rat-kingdom-agent-shell-push-prefixes)
       (push (format "GIT_CONFIG_KEY_%d=url.%s%s.pushInsteadOf"
@@ -275,7 +300,11 @@ tools can tell they run in a managed session."
     (append (list (format "GIT_CONFIG_COUNT=%d" index)
                   "GH_PROMPT_DISABLED=1"
                   (format "RAT_KINGDOM_RUN=%s" run-id))
-            (nreverse pairs))))
+            (nreverse pairs)
+            (and bin
+                 (list (concat "PATH=" (directory-file-name bin)
+                               (and path (not (string-empty-p path))
+                                    (concat path-separator path))))))))
 
 (defun rat-kingdom-agent-shell-environment (run-id &optional environment)
   "Return ENVIRONMENT as an agent's session for RUN-ID sees it.

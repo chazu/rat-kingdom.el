@@ -33,7 +33,11 @@
          (pairs (rat-kingdom-push-test--pairs environment)))
     (should (equal (getenv-internal "RAT_KINGDOM_RUN" environment) "S-1"))
     (should (equal (getenv-internal "GH_PROMPT_DISABLED" environment) "1"))
-    (should (equal (getenv-internal "PATH" environment) "/bin"))
+    ;; The given PATH is kept, after the directory of rk-gh-read.
+    (should (equal (getenv-internal "PATH" environment)
+                   (concat (directory-file-name
+                            (rat-kingdom-agent-shell-bin-directory))
+                           path-separator "/bin")))
     (should (= (length pairs)
                (length rat-kingdom-agent-shell-push-prefixes)))
     (dolist (prefix '("https://" "http://" "ssh://" "git@" "git://"

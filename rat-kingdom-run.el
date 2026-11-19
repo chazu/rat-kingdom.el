@@ -115,6 +115,10 @@ Rules:
 - Commit your work locally. Never push, and never touch another branch. \
 Pushing is blocked in your environment: git push and gh fail. Do not try to \
 work around that.
+- gh is denied; for read-only GitHub queries run `rk-gh-read` instead, \
+for example `rk-gh-read pr view 12 -R owner/repo --comments`. It allows pr \
+view|list|diff|checks|status, issue view|list|status, run view|list, repo \
+view, release view|list, search and workflow view|list, and refuses the rest.
 - Run the checks that apply before you report.
 - When the task is done and committed, call the `finish' tool of the \
 rat-kingdom server with a summary and the checks you ran. Your worktree \
