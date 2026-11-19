@@ -106,6 +106,80 @@
     (should (equal (getenv-internal "ANTHROPIC_API_KEY" variables) "k"))
     (should (getenv-internal "GIT_CONFIG_COUNT" variables))))
 
+;;;; The king's gh
+
+(defun rat-kingdom-push-test--denied (run)
+  "Return the tool rules the Claude config of RUN denies, as a list."
+  (cl-letf (((symbol-function 'rat-kingdom-agent-shell-claude-config)
+             (lambda ()
+               (list (cons :identifier 'claude-code)
+                     (cons :client-maker (lambda (_buffer) nil))))))
+    (let ((rat-kingdom-agent-shell--defined-agents nil))
+      (append (map-nested-elt (rat-kingdom-agent-shell-run-config run "token")
+                              '(:session-meta claudeCode options disallowedTools))
+              nil))))
+
+(ert-deftest rat-kingdom-push-test-king-denied-tools ()
+  (let ((king (rat-kingdom-push-test--denied
+               (list :id rat-kingdom-king-id :role 'king))))
+    (should (equal king rat-kingdom-agent-shell-king-denied-tools))
+    (should-not (member "Bash(gh:*)" king))
+    (dolist (rule '("Bash(git push:*)" "Bash(git -C * push:*)"
+                    "Bash(gh pr merge:*)" "Bash(gh * pr merge:*)"
+                    "Bash(gh api *merge*)"))
+      (should (member rule king))))
+  ;; Every other role is denied gh altogether.
+  (dolist (run (list (list :id "S-1.1" :role "rat" :agent "claude")
+                     (list :id "S-1.2" :role "researcher")
+                     (list :id "C-1" :role 'consul)
+                     (list :id "F-1" :role "foreman")))
+    (let ((denied (rat-kingdom-push-test--denied run)))
+      (should (equal denied (append rat-kingdom-agent-shell-denied-tools nil)))
+      (should (member "Bash(gh:*)" denied))
+      (should-not (member "Bash(gh pr merge:*)" denied)))))
+
+(ert-deftest rat-kingdom-push-test-king-publishing-commands ()
+  (dolist (command '("git push origin main"
+                     "git -C x push"
+                     "gh pr merge 12"
+                     "gh pr merge --squash --auto"
+                     "gh -R o/r pr merge 12"
+                     "gh pr -R o/r merge 12"
+                     "cd x && gh pr merge"
+                     "gh api -X PUT repos/o/r/pulls/12/merge"
+                     "gh api graphql -f query='mutation { mergePullRequest(input: {}) { clientMutationId } }'"
+                     "gh api graphql -f query='mutation { enablePullRequestAutoMerge }'"
+                     "bash -c 'gh pr merge 12'"))
+    (should (rat-kingdom-agent-shell-publishing-command-p command 0 t)))
+  (dolist (command '("gh pr create --fill"
+                     "gh pr create --title 'Fix the merge'"
+                     "gh pr view 12 --comments"
+                     "gh pr review 12 --approve"
+                     "gh issue comment 3 --body hi"
+                     "gh api repos/o/r/pulls/12/comments"
+                     "gh -R o/r pr list"))
+    (should-not (rat-kingdom-agent-shell-publishing-command-p command 0 t))
+    ;; A worker is refused them all.
+    (should (rat-kingdom-agent-shell-publishing-command-p command))))
+
+(ert-deftest rat-kingdom-push-test-king-refuses-only-merges ()
+  (let* ((asked nil)
+         (previous (lambda (permission)
+                     (push permission asked)
+                     (funcall (map-elt permission :respond) "once")
+                     t)))
+    (pcase-let ((`(,permission ,answers)
+                 (rat-kingdom-push-test--permission "gh pr create --fill")))
+      (should (rat-kingdom-agent-shell--respond permission previous t))
+      (should (equal (car answers) '("once")))
+      (should (= (length asked) 1)))
+    (dolist (command '("gh pr merge 12" "git push"))
+      (pcase-let ((`(,permission ,answers)
+                   (rat-kingdom-push-test--permission command)))
+        (should (rat-kingdom-agent-shell--respond permission previous t))
+        (should (equal (car answers) '("reject")))
+        (should (= (length asked) 1))))))
+
 ;;;; Codex
 
 (defvar agent-shell-openai-default-session-mode-id)
