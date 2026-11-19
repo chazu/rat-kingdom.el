@@ -49,10 +49,15 @@
 ;;    before any other responder sees it.  Codex in full-access mode
 ;;    never asks.
 ;;
+;; The king alone may use gh, for everything but merging a pull request:
+;; its rules, `rat-kingdom-agent-shell-king-denied-tools', and layer 3
+;; deny only `git push' and gh's merges.  Layer 1 is the same for it.
+;;
 ;; Pushing is left to the king's `publish' tool, which runs Git in Emacs
-;; itself (rat-kingdom-git.el).  For reading GitHub, agents are given
-;; bin/rk-gh-read on their PATH: it runs gh only for an explicit list of
-;; read-only subcommands, such as `pr view', and refuses all others.
+;; itself (rat-kingdom-git.el).  For reading GitHub, the other agents
+;; are given bin/rk-gh-read on their PATH: it runs gh only for an
+;; explicit list of read-only subcommands, such as `pr view', and
+;; refuses all others.
 ;;
 ;; Stopping an agent kills its buffer, and with it Claude Code's process,
 ;; so Claude Code's own SessionEnd hooks never run for it.  In their
@@ -250,8 +255,36 @@ pushurl; layers 2 and 3 cover that case.")
 
 (defconst rat-kingdom-agent-shell-denied-tools
   ["Bash(git push:*)" "Bash(git -C * push:*)" "Bash(gh:*)"]
-  "Claude tool rules every agent's session is started with as denied.
-Deny rules apply in every permission mode, bypass included.")
+  "Claude tool rules every agent's session but the king's is started with.
+They are denied.  Deny rules apply in every permission mode, bypass
+included.  The king's are `rat-kingdom-agent-shell-king-denied-tools'.")
+
+(defcustom rat-kingdom-agent-shell-king-denied-tools
+  '("Bash(git push:*)" "Bash(git -C * push:*)"
+    "Bash(gh pr merge:*)" "Bash(gh * pr merge:*)"
+    "Bash(gh api *merge*)" "Bash(gh api *Merge*)")
+  "Claude tool rules the king's session is started with as denied.
+The other agents' sessions get `rat-kingdom-agent-shell-denied-tools',
+which denies gh altogether.  The king may use gh, but not merge a pull
+request with it, and not push with git: it pushes only through its
+`publish' tool.
+
+The rules are Claude Code's Bash rules, in which `*' matches any
+text, spaces included, anywhere in the rule, and a trailing `:*' is
+the same as a trailing ` *', which also matches the bare command.
+\"Bash(gh * pr merge:*)\" catches options before `pr', as in `gh -R
+o/r pr merge'.  The `gh api' rules catch the REST endpoint
+pulls/N/merge, and GraphQL's mergePullRequest and
+enablePullRequestAutoMerge; there are two, in case Claude Code
+matches with case.
+
+Changes apply to the king's next session."
+  :type '(repeat string)
+  :group 'rat-kingdom)
+
+(defun rat-kingdom-agent-shell--king-p (run)
+  "Return non-nil if RUN is the king's."
+  (equal (format "%s" (plist-get run :role)) "king"))
 
 (defun rat-kingdom-agent-shell-bin-directory ()
   "Return the package's bin directory, which holds rk-gh-read, or nil.
@@ -314,15 +347,19 @@ ENVIRONMENT defaults to `process-environment'.  See
     (append (rat-kingdom-agent-shell-environment-entries run-id environment)
             environment)))
 
-(defun rat-kingdom-agent-shell--session-meta (meta)
+(defun rat-kingdom-agent-shell--session-meta (meta &optional king)
   "Return the session META with `rat-kingdom-agent-shell-denied-tools' added.
-META is an agent config's `:session-meta'; it is not changed.  The
-rules go to `_meta.claudeCode.options.disallowedTools', which Claude's
-ACP adapter hands to Claude Code."
+If KING is non-nil, it is the king's session, which gets
+`rat-kingdom-agent-shell-king-denied-tools' instead.  META is an agent
+config's `:session-meta'; it is not changed.  The rules go to
+`_meta.claudeCode.options.disallowedTools', which Claude's ACP adapter
+hands to Claude Code."
   (let* ((claude (alist-get 'claudeCode meta))
          (options (alist-get 'options claude))
          (denied (seq-uniq (append (alist-get 'disallowedTools options)
-                                   rat-kingdom-agent-shell-denied-tools
+                                   (if king
+                                       rat-kingdom-agent-shell-king-denied-tools
+                                     rat-kingdom-agent-shell-denied-tools)
                                    nil))))
     (cons (cons 'claudeCode
                 (cons (cons 'options
@@ -331,13 +368,14 @@ ACP adapter hands to Claude Code."
                       (cl-remove 'options claude :key #'car)))
           (cl-remove 'claudeCode meta :key #'car))))
 
-(defun rat-kingdom-agent-shell--guard (config run-id)
+(defun rat-kingdom-agent-shell--guard (config run-id &optional king)
   "Return the agent CONFIG with the push guards for RUN-ID.
 Its client is given `rat-kingdom-agent-shell-environment-entries' as
 environment variables, which the client's process is started with,
-and its session meta the denied tools.  CONFIG is not changed.  It is
-the same for every agent kind: a Codex session's meta carries the
-Claude rules too, which codex-acp ignores."
+and its session meta the denied tools, the king's if KING is non-nil;
+see `rat-kingdom-agent-shell--session-meta'.  CONFIG is not changed.
+It is the same for every agent kind: a Codex session's meta carries
+the Claude rules too, which codex-acp ignores."
   (let ((maker (map-elt config :client-maker)))
     (append
      (list (cons :client-maker
@@ -350,7 +388,7 @@ Claude rules too, which codex-acp ignores."
                                    own))
                      client)))
            (cons :session-meta (rat-kingdom-agent-shell--session-meta
-                                (map-elt config :session-meta))))
+                                (map-elt config :session-meta) king)))
      (cl-remove-if (lambda (entry)
                      (memq (car-safe entry) '(:client-maker :session-meta)))
                    config))))
@@ -416,9 +454,27 @@ backquote and `$(' end a command."
     (pop words))
   (member (car words) '("push" "send-pack")))
 
-(defun rat-kingdom-agent-shell--publishes-p (words depth)
+(defun rat-kingdom-agent-shell--gh-merges-p (words)
+  "Return non-nil if WORDS, the arguments after `gh', merge a pull request.
+That is `pr merge', with options before either word, or `api' with
+\"merge\", in any case, in one of its arguments, as the REST endpoint
+pulls/N/merge and GraphQL's mergePullRequest have it."
+  (cl-flet ((skip-options ()
+              (while (and words (string-prefix-p "-" (car words)))
+                (when (member (car words) '("-R" "--repo"))
+                  (pop words))
+                (pop words))))
+    (skip-options)
+    (pcase (pop words)
+      ("pr" (skip-options) (equal (car words) "merge"))
+      ("api" (let ((case-fold-search t))
+               (seq-some (lambda (word) (string-match-p "merge" word))
+                         words))))))
+
+(defun rat-kingdom-agent-shell--publishes-p (words depth &optional king)
   "Return non-nil if the simple command WORDS pushes or runs gh.
-DEPTH is how many shells deep WORDS is."
+DEPTH is how many shells deep WORDS is.  If KING is non-nil, gh counts
+only if it merges a pull request."
   (let ((all words))
     ;; Skip assignments, and the words that come before a command's name.
     (while (and words
@@ -429,7 +485,9 @@ DEPTH is how many shells deep WORDS is."
                                          (car words)))))
       (pop words))
     (let ((name (and words (file-name-nondirectory (car words)))))
-      (or (equal name "gh")
+      (or (and (equal name "gh")
+               (or (not king)
+                   (rat-kingdom-agent-shell--gh-merges-p (cdr words))))
           ;; git anywhere, so that `xargs -n1 git push' is seen too.
           (cl-loop for tail on all
                    thereis (and (equal (file-name-nondirectory (car tail)) "git")
@@ -441,20 +499,22 @@ DEPTH is how many shells deep WORDS is."
                                                      (car tail))
                                      (cadr tail)
                                      (rat-kingdom-agent-shell-publishing-command-p
-                                      (cadr tail) (1+ depth)))))
+                                      (cadr tail) (1+ depth) king))))
           (and (equal name "eval")
                (rat-kingdom-agent-shell-publishing-command-p
-                (string-join (cdr words) " ") (1+ depth)))))))
+                (string-join (cdr words) " ") (1+ depth) king))))))
 
-(defun rat-kingdom-agent-shell-publishing-command-p (text &optional depth)
+(defun rat-kingdom-agent-shell-publishing-command-p (text &optional depth king)
   "Return non-nil if the shell command TEXT would push or run gh.
 This is a guard, not a parser: it sees `git push' with Git's global
 options before it, after `cd x &&', in a pipe, in `$(...)', and in
-`sh -c'.  DEPTH is how many shells deep TEXT is."
+`sh -c'.  DEPTH is how many shells deep TEXT is.  If KING is non-nil,
+TEXT is the king's, and gh counts only if it merges a pull request;
+see `rat-kingdom-agent-shell--gh-merges-p'."
   (let ((depth (or depth 0)))
     (and (< depth 4)
          (or (cl-some (lambda (words)
-                        (rat-kingdom-agent-shell--publishes-p words depth))
+                        (rat-kingdom-agent-shell--publishes-p words depth king))
                       (rat-kingdom-agent-shell--shell-commands text))
              ;; A command substituted inside double quotes.
              (let ((start 0) (found nil))
@@ -464,7 +524,7 @@ options before it, after `cd x &&', in a pipe, in `$(...)', and in
                  (setq found (when-let* ((words (car (rat-kingdom-agent-shell--shell-commands
                                                       (substring text start)))))
                                (rat-kingdom-agent-shell--publishes-p
-                                words (1+ depth)))))
+                                words (1+ depth) king))))
                found)))))
 
 (defun rat-kingdom-agent-shell--command (permission)
@@ -477,12 +537,14 @@ options before it, after `cd x &&', in a pipe, in `$(...)', and in
           ((equal (map-elt call :kind) "execute")
            (format "%s" (or (map-elt call :title) ""))))))
 
-(defun rat-kingdom-agent-shell--refuse (permission)
+(defun rat-kingdom-agent-shell--refuse (permission &optional king)
   "Refuse PERMISSION if it asks to run a command that pushes or runs gh.
-Return `refused' if it was refused, `unanswered' if it should have
-been but offers no way to refuse, and nil if it is none of these."
+If KING is non-nil, it is the king's, and a gh command is refused only
+if it merges a pull request.  Return `refused' if it was refused,
+`unanswered' if it should have been but offers no way to refuse, and
+nil if it is none of these."
   (when-let* ((command (rat-kingdom-agent-shell--command permission))
-              ((rat-kingdom-agent-shell-publishing-command-p command)))
+              ((rat-kingdom-agent-shell-publishing-command-p command 0 king)))
     (let* ((options (map-elt permission :options))
            (choice (or (seq-find (lambda (option)
                                    (equal (map-elt option :kind) "reject_once"))
@@ -496,12 +558,13 @@ been but offers no way to refuse, and nil if it is none of these."
         (funcall (map-elt permission :respond) (map-elt choice :option-id))
         'refused))))
 
-(defun rat-kingdom-agent-shell--respond (permission previous)
+(defun rat-kingdom-agent-shell--respond (permission previous &optional king)
   "Answer PERMISSION in a rat-kingdom session, or leave it to PREVIOUS.
-A command that pushes or runs gh is refused; a rat-kingdom tool is
+A command that pushes or runs gh is refused, or in the king's session,
+KING non-nil, one that pushes or merges with gh; a rat-kingdom tool is
 approved.  Anything else goes to PREVIOUS, the responder the session
 had before, if it is a function.  Return non-nil if it was answered."
-  (pcase (rat-kingdom-agent-shell--refuse permission)
+  (pcase (rat-kingdom-agent-shell--refuse permission king)
     ('refused t)
     ;; Show it to the user rather than let another responder approve it.
     ('unanswered nil)
@@ -537,14 +600,15 @@ run whose agent kind is not `claude'."
 
 (defun rat-kingdom-agent-shell-run-config (run token)
   "Return the agent config for RUN, whose tool endpoint token is TOKEN.
-It is the config of RUN's `:agent', with the push guards, the run's
-buffer name and its MCP servers.  A worker's or foreman's Claude Code
-is given its model, if one is chosen; see
-`rat-kingdom-agent-shell--model'."
+It is the config of RUN's `:agent', with the push guards, the king's
+if RUN is the king's, the run's buffer name and its MCP servers.  A
+worker's or foreman's Claude Code is given its model, if one is
+chosen; see `rat-kingdom-agent-shell--model'."
   (let ((config (rat-kingdom-agent-shell--override
                  (rat-kingdom-agent-shell--guard
                   (rat-kingdom-agent-shell-config (plist-get run :agent))
-                  (plist-get run :id))
+                  (plist-get run :id)
+                  (rat-kingdom-agent-shell--king-p run))
                  :buffer-name (rat-kingdom-agent-shell--buffer-name run)
                  :mcp-servers (rat-kingdom-agent-shell--servers token))))
     (if-let* ((model (rat-kingdom-agent-shell--model run)))
@@ -561,6 +625,7 @@ RUN has `:resume', take that session up again, with the same agent."
   (let* ((id (plist-get run :id))
          (worktree (file-name-as-directory (plist-get run :worktree)))
          (token (rat-kingdom-mcp-grant id (intern (plist-get run :role))))
+         (king (rat-kingdom-agent-shell--king-p run))
          (config (rat-kingdom-agent-shell-run-config run token))
          (buffer (with-temp-buffer
                    (setq default-directory worktree)
@@ -580,7 +645,7 @@ RUN has `:resume', take that session up again, with the same agent."
         (setq-local agent-shell-permission-responder-function
                     (lambda (permission)
                       (rat-kingdom-agent-shell--respond permission
-                                                        previous)))))
+                                                        previous king)))))
     (agent-shell-subscribe-to
      :shell-buffer buffer :event 'prompt-ready
      :on-event

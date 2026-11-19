@@ -1803,6 +1803,15 @@ next push. `M-x rat-kingdom-publish` is the user's own way in.
      responder sees it. This applies only when the mode asks for
      permission.
 
+  **The king may use `gh`, except to merge.** Its session gets
+  `rat-kingdom-agent-shell-king-denied-tools` in layer 2: the two
+  `git push` rules, `Bash(gh pr merge:*)`, `Bash(gh * pr merge:*)` and
+  `Bash(gh api *merge*)` with `Bash(gh api *Merge*)`. In layer 3 it is
+  refused a `gh` command only if it is `pr merge` or an `api` call with
+  "merge" in an argument. Layer 1 is the same as for every agent, and
+  pushes still go only through `publish`. Its instructions allow a
+  GitHub write only when the user asked for it, and no push through `gh`.
+
   rk2's session-only pre-push hook is not used: `--no-verify` skips it.
 
   **For Codex the environment is the only layer.** The session meta is

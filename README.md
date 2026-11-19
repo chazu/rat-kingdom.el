@@ -422,14 +422,25 @@ configuration in its environment (`GIT_CONFIG_COUNT`) that rewrites every
 push URL to a remote helper that does not exist, so `git push` fails with
 `rat-kingdom-refuses-to-push`, `--no-verify` or not. A Claude session is
 also started with Claude tool rules denying `git push` and `gh`, and Emacs
-refuses any permission request to run them. These layers write nothing to
+refuses any permission request to run them. The king's session is the
+exception for `gh`; see below. These layers write nothing to
 your Git configuration or hooks, so your own pushes are unaffected by
 them; the guard on rat-kingdom's own branches is below. A remote
 with an explicit `pushurl` is not rewritten by Git. For Claude the other
 two layers cover that case.
 
-To read GitHub without `gh`, agents run `rk-gh-read` from the package's
-`bin` directory, which their sessions get first on `PATH`. It runs `gh`
+The king may use `gh` for everything except merging a pull request. Its
+session is started with `rat-kingdom-agent-shell-king-denied-tools` in
+place of the full list: `git push`, `gh pr merge` (also with options
+before `pr`) and `gh api` calls with "merge" in their arguments, such
+as the REST endpoint `pulls/N/merge` and GraphQL's `mergePullRequest`.
+Emacs refuses a permission request from the king only for those
+commands. The environment block is the same for the king, so it still
+cannot push with Git, and it is told to make a GitHub write only when
+you ask for it, and never to push through `gh`.
+
+To read GitHub without `gh`, workers, consuls and foremen run
+`rk-gh-read` from the package's `bin` directory, which their sessions get first on `PATH`. It runs `gh`
 only when the command is one of `pr view|list|diff|checks|status`,
 `issue view|list|status`, `run view|list`, `repo view`,
 `release view|list`, `search repos|issues|prs|code|commits` and
