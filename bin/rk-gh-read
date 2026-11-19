@@ -1,0 +1,53 @@
+#!/bin/bash
+# rk-gh-read: run gh for read-only GitHub queries, and nothing else.
+#
+# rat-kingdom denies agents the gh command, because gh can push, merge
+# and comment.  This wrapper runs gh only when the first two arguments
+# are one of the read-only subcommands below; it refuses everything
+# else.  Options after them, such as -R owner/repo, --comments, --json
+# and --jq, are passed through as they are.  --web and -w are refused:
+# they open a browser.
+#
+# Usage: rk-gh-read pr view 12 -R owner/repo --comments
+
+allowed="pr view|list|diff|checks|status
+issue view|list|status
+run view|list
+repo view
+release view|list
+search repos|issues|prs|code|commits
+workflow view|list"
+
+refuse() {
+    echo "rk-gh-read: $1" >&2
+    echo "rk-gh-read runs gh only for these read-only forms:" >&2
+    echo "$allowed" | sed 's/^/  /' >&2
+    exit 2
+}
+
+[ $# -ge 2 ] || refuse "give a command and a subcommand, for example: pr view 12"
+
+case "$1 $2" in
+    "pr view" | "pr list" | "pr diff" | "pr checks" | "pr status") ;;
+    "issue view" | "issue list" | "issue status") ;;
+    "run view" | "run list") ;;
+    "repo view") ;;
+    "release view" | "release list") ;;
+    "search repos" | "search issues" | "search prs" | "search code" \
+        | "search commits") ;;
+    "workflow view" | "workflow list") ;;
+    *) refuse "\"$1 $2\" is not allowed" ;;
+esac
+
+for argument in "$@"; do
+    case "$argument" in
+        --web | --web=*)
+            refuse "--web is not allowed: it opens a browser" ;;
+        --*) ;;
+        -*w*)
+            refuse "-w is not allowed: it opens a browser" ;;
+    esac
+done
+
+export GH_PROMPT_DISABLED=1
+exec gh "$@"

@@ -104,6 +104,10 @@ become a story, which the king reviews and merges as usual.
 Rules:
 - Never push, with git, gh or any other way: pushing is blocked in your \
 session and will fail, so do not try to work around it.
+- gh is denied; for read-only GitHub queries run `rk-gh-read` instead, \
+for example `rk-gh-read pr view 12 -R owner/repo --comments`. It allows pr \
+view|list|diff|checks|status, issue view|list|status, run view|list, repo \
+view, release view|list, search and workflow view|list, and refuses the rest.
 - Never start stories or epics, and do not try to direct the king or its \
 workers. If the user wants work done by the swarm, tell them to ask the king.
 - Commit or remove what you change before the user is done: uncommitted \

@@ -109,6 +109,10 @@ lands if it has a feature branch.
 Rules:
 - Never push, with git, gh or any other way: pushing is blocked in your \
 session and will fail, so do not try to work around it.
+- gh is denied; for read-only GitHub queries run `rk-gh-read` instead, \
+for example `rk-gh-read pr view 12 -R owner/repo --comments`. It allows pr \
+view|list|diff|checks|status, issue view|list|status, run view|list, repo \
+view, release view|list, search and workflow view|list, and refuses the rest.
 - Do not write code yourself, and never edit files: your working directory \
 is the user's checkout of {repo}, read only for you. Reading files and \
 running read-only commands to understand a diff is fine.
