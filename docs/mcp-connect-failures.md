@@ -162,3 +162,140 @@ merge steps.
   period in which Emacs did not read its sockets, and the change of
   `gc-elapsed` across it is the part of garbage collection. During a
   wait, `sample <pid of Emacs> 5` shows where the thread is.
+
+## Appendix: the reproduction
+
+Two files reproduce the table above. They are here and not in the
+repository as files, because Eldev takes every `.el` file of the project
+as part of the package.
+
+Save the first as `busy-emacs.el` and the second as `callers.py`, outside
+the repository. From the repository, start both at the same moment:
+
+    emacs -Q --batch -L . -l /tmp/busy-emacs.el hold 5 /tmp/url &
+    python3 /tmp/callers.py /tmp/url many 12
+
+    emacs -Q --batch -L . -l /tmp/busy-emacs.el chain 3 /tmp/url &
+    python3 /tmp/callers.py /tmp/url handshake
+
+`hold SECONDS`: Emacs serves for one second, then a synchronous
+subprocess holds it for SECONDS, as a Git command does, then it serves
+again. `chain SECONDS`: Emacs always has work due. A timer holds it for
+SECONDS and sets itself again at once, for 22 seconds. Emacs returns to
+its event loop between two pieces of work, but never for long.
+
+```elisp
+;;; busy-emacs.el --- Serve the endpoint from a busy Emacs -*- lexical-binding: t; -*-
+
+(require 'rat-kingdom-mcp)
+
+(defvar busy-emacs-seconds 0
+  "How long one piece of work holds Emacs.")
+
+(defvar busy-emacs-end 0
+  "When the chain of work ends.")
+
+(defun busy-emacs-hold ()
+  "Hold Emacs for `busy-emacs-seconds', as a synchronous subprocess does."
+  (call-process "sleep" nil nil nil (number-to-string busy-emacs-seconds)))
+
+(defun busy-emacs-chain ()
+  "Hold Emacs, then set this work to run again at once."
+  (busy-emacs-hold)
+  (when (< (float-time) busy-emacs-end)
+    (run-at-time 0 nil #'busy-emacs-chain)))
+
+(defun busy-emacs-serve (seconds)
+  "Serve the endpoint for SECONDS."
+  (let ((end (+ (float-time) seconds)))
+    (while (< (float-time) end)
+      (accept-process-output nil 0.05))))
+
+(pcase-let ((`(,mode ,seconds ,file) command-line-args-left))
+  (setq command-line-args-left nil
+        busy-emacs-seconds (string-to-number seconds))
+  (rat-kingdom-mcp-define-tool "inbox" :description "Read messages."
+                               :roles '(rat) :args nil
+                               :function (lambda (_context _arguments)
+                                           "No messages."))
+  (with-temp-file file
+    (insert (rat-kingdom-mcp-url (rat-kingdom-mcp-grant "S-test.1" 'rat))))
+  (pcase mode
+    ("hold"
+     (busy-emacs-serve 1)
+     (busy-emacs-hold)
+     (busy-emacs-serve 3))
+    ("chain"
+     (setq busy-emacs-end (+ (float-time) 22))
+     (run-at-time 1 nil #'busy-emacs-chain)
+     (busy-emacs-serve 26))
+    (_ (error "The first argument is hold or chain"))))
+```
+
+`many N`: N callers send `initialize` at one moment. `handshake`: one
+caller sends `initialize`, then `notifications/initialized`, then
+`tools/list`. Each request uses a new connection. The callers start 1.4
+seconds after the program starts, so that Emacs is busy when they connect.
+
+```python
+import collections
+import json
+import sys
+import threading
+import time
+import urllib.request
+
+
+def post(url, message, timeout):
+    request = urllib.request.Request(
+        url,
+        data=json.dumps(message).encode(),
+        headers={"Content-Type": "application/json",
+                 "Accept": "application/json, text/event-stream"})
+    with urllib.request.urlopen(request, timeout=timeout) as response:
+        response.read()
+
+
+def many(url, count, timeout):
+    results = [None] * count
+    message = {"jsonrpc": "2.0", "id": 1, "method": "initialize", "params": {}}
+
+    def call(index):
+        start = time.time()
+        try:
+            post(url, message, timeout)
+            results[index] = ("answered", time.time() - start)
+        except Exception as error:
+            reason = str(getattr(error, "reason", error))
+            results[index] = (reason, time.time() - start)
+
+    threads = [threading.Thread(target=call, args=(i,)) for i in range(count)]
+    for thread in threads:
+        thread.start()
+    for thread in threads:
+        thread.join()
+    print(dict(collections.Counter(result[0] for result in results)))
+    print("answered after:",
+          " ".join("%.1f" % result[1] for result in sorted(results, key=lambda r: r[1])
+                   if result[0] == "answered"), "s")
+
+
+def handshake(url):
+    start = time.time()
+    for name, message in (
+            ("initialize", {"jsonrpc": "2.0", "id": 1, "method": "initialize", "params": {}}),
+            ("initialized", {"jsonrpc": "2.0", "method": "notifications/initialized"}),
+            ("tools/list", {"jsonrpc": "2.0", "id": 2, "method": "tools/list"})):
+        post(url, message, 60)
+        print("%s answered %.2f s after the start" % (name, time.time() - start))
+
+
+if __name__ == "__main__":
+    time.sleep(1.4)
+    with open(sys.argv[1]) as file:
+        endpoint = file.read().strip()
+    if sys.argv[2] == "many":
+        many(endpoint, int(sys.argv[3]), float(sys.argv[4]) if len(sys.argv) > 4 else 30)
+    else:
+        handshake(endpoint)
+```
