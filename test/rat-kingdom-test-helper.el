@@ -19,7 +19,11 @@
 ;;
 ;; - binds `native-comp-enable-subr-trampolines' to nil, so that a test
 ;;   that stubs a primitive such as `call-process' does not need a
-;;   working native compiler.
+;;   working native compiler;
+;;
+;; - binds `rat-kingdom-story-start-interval' to nil, so that a test may
+;;   start several workers at the same moment.  A test of the interval
+;;   binds it itself.
 ;;
 ;; A test that needs a session's environment makes it itself, for
 ;; example with `rat-kingdom-agent-shell-environment'.
@@ -30,6 +34,7 @@
 (require 'seq)
 
 (defvar native-comp-enable-subr-trampolines)
+(defvar rat-kingdom-story-start-interval)
 
 (defconst rat-kingdom-test-session-variables
   '("RAT_KINGDOM_RUN" "RK_AGENT" "GH_PROMPT_DISABLED")
@@ -77,10 +82,12 @@ to.  The result has no GIT_ variable and none of
 (defmacro rat-kingdom-test-isolated (&rest body)
   "Run BODY in the environment of the tests.
 See `rat-kingdom-test-environment'.  Stubbing a primitive in BODY does
-not compile a native trampoline."
+not compile a native trampoline, and workers start with no interval
+between them."
   (declare (indent 0) (debug t))
   `(let ((process-environment (rat-kingdom-test-environment))
-         (native-comp-enable-subr-trampolines nil))
+         (native-comp-enable-subr-trampolines nil)
+         (rat-kingdom-story-start-interval nil))
      ,@body))
 
 (defun rat-kingdom-test--own-p (test)
