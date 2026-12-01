@@ -660,6 +660,16 @@ is never reused.
 - A watchdog, once a minute, writes `stuck` for a token whose step has run
   past its time, whose check or setup is not running, whose worker's
   record is gone, or which no reaction has picked up. The king is told.
+- Workers start one at a time. After a run of a story is recorded, no
+  other worker starts for `rat-kingdom-story-start-interval` seconds (ten
+  by default). A story that would start sooner waits for "a free worker",
+  as at the limit, and a timer serves the queue when the interval has
+  passed. Starting a worker holds Emacs for some seconds (a `git worktree
+  add`, the brief, the agent's process), and the new agent connects to the
+  tool endpoint in the seconds after that. The interval leaves each new
+  agent that time (section 8.4, "A worker without tools").
+- The same watchdog replaces a worker that started without the rat-kingdom
+  tools (section 8.4). That is not a `stuck` report: the engine acts.
 - The user or king can move any token to any place by hand. Its worker is
   stopped, a running check is abandoned, and no file is touched. Each move
   is logged with who made it.
@@ -998,6 +1008,8 @@ Run states, kept distinct as in rk2: `starting`, `working`, `ready`,
 `blocked`, `stopped`, `exited` (its session ended before it reported) and
 `interrupted` (Emacs stopped while it worked). A run that cannot be
 started is `exited` with the error.
+A run's record has `:recorded`, the time it was written, and `:launched`,
+the time its agent was started.
 
 **Built: names.** Every rat, that is every run but the king's (workers,
 researchers, foremen, consuls), has a name, `:name` in its run record,
@@ -1159,6 +1171,51 @@ candidate (from `rat-kingdom-reconcile`, as interrupted story checks are),
 and a landing that waited for a review still waits. Running epics are
 dispatched again once the tasks are projected (section 10). Sessions that end while Emacs is exiting are not
 recorded as ended, so they are found interrupted on the next start.
+
+**Built: a worker without tools** (`rat-kingdom-story-replace-toolless`,
+called by the watchdog). An agent connects to the tool endpoint one time,
+when its session starts, and Claude Code does not try a failed server
+again. Emacs answers the endpoint only from its event loop. If Emacs is
+busy for 30 seconds at that moment, or the queue of the listening socket
+is full, the agent starts without the rat-kingdom tools. It can work and
+commit, but it cannot call `finish`, `block`, `inbox` or `note_fact`, so
+its run stayed `working` until a person saw it.
+docs/mcp-connect-failures.md has the cause and the measurements.
+
+- Detection. The endpoint notes, for each token, that its URL was made
+  (the agent was offered the endpoint) and that `tools/list` or
+  `tools/call` was answered (the agent has its tools). `initialize` alone
+  does not count. A run is without tools (`rat-kingdom-run-toolless-p`)
+  when it is `working`, its agent runs in this Emacs and was offered the
+  endpoint, nothing was listed or called, and
+  `rat-kingdom-run-connect-timeout` seconds (180 by default) have passed
+  since its `:launched`. The engine sees the failure itself and does not
+  depend on what the agent does. A mandatory first tool call would show
+  the same thing later and only if the model obeys. The session
+  transcript has `failedMcpServers`, but only for Claude Code, in a format
+  that is not ours.
+- Recovery. The worker is stopped. The story goes to the same place
+  again with a reason for its next worker: what happened, and the commits
+  that are on the branch and not on the target (`git log --oneline`, at
+  most twenty). The new worker starts at once, in the same worktree, and
+  does not count as one of the story's attempts. The token counts the
+  replacements in `:tool-retries`.
+- Limit. After `rat-kingdom-story-tool-retries` replacements in a row (one
+  by default) the story goes to its failure place with the reason and is
+  parked. `status` shows it as stopped with the first line of the reason,
+  and the king gets the news of a stopped story. The count starts again
+  when a worker of the story reports, and when the story is moved by hand.
+- Fewer failures. The listening socket has a backlog of 128
+  (`rat-kingdom-mcp-backlog`). Emacs gives a server five, and the sixth
+  connection to a busy Emacs was reset at once. The endpoint reads a
+  request in the pass of the event loop that accepts its connection
+  (`rat-kingdom-mcp--sentinel`); Emacs alone reads it a pass later, after
+  every timer that is due. Workers start with an interval between them
+  (section 7.2).
+
+The endpoint's answer is cheap: 5 microseconds for `initialize` and 40
+for a worker's `tools/list`. The time an agent waits is the time until
+Emacs returns to its event loop.
 
 The plan this came from:
 

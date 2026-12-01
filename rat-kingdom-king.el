@@ -626,6 +626,10 @@ its branch"
                 (and stuck (format "Stuck: %s" (plist-get stuck :reason)))
                 (and (plist-get payload :attempt)
                      (format "Workers so far: %s" (plist-get payload :attempt)))
+                (when-let* ((replaced (plist-get payload :tool-retries))
+                            ((> replaced 0)))
+                  (format "Workers replaced because they started without the \
+rat-kingdom tools: %d" replaced))
                 (and (plist-get payload :run)
                      (let ((run (cl-find (plist-get payload :run)
                                          (mapcar #'rat-kingdom-run--record

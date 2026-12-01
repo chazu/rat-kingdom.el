@@ -60,6 +60,25 @@ for no limit). A story started beyond that waits "for a free worker" and
 gets one, oldest first, as soon as another worker finishes, blocks, ends or
 is stopped. Waiting does not count as one of its workers.
 
+Workers do not all start at the same moment. After one starts, the next
+waits ten seconds in the same queue (`rat-kingdom-story-start-interval`;
+nil for no interval). A new agent connects to the tool endpoint in Emacs
+in the seconds after it starts, and Emacs cannot answer while it starts
+another worker.
+
+An agent connects to the tool endpoint one time, when its session starts.
+If Emacs does not answer then, the worker has no rat-kingdom tools: it can
+work and commit, but it cannot call `finish`. The engine sees this, because
+the endpoint notes which agents listed their tools. A worker whose agent
+has not listed its tools three minutes after it started
+(`rat-kingdom-run-connect-timeout`) is stopped, and a new worker starts in
+the same worktree. The new worker is told what happened and which commits
+are already on the branch. If the new worker has no tools either
+(`rat-kingdom-story-tool-retries`, one replacement by default), the story
+stops at `blocked` with the reason, and the king is told.
+[docs/mcp-connect-failures.md](docs/mcp-connect-failures.md) has the cause
+and the measurements.
+
 If a worktree needs something before the code builds or its tests run,
 such as installed dependencies, give the repository a setup command: tell
 the king "add ~/src/app with check `npm test` and setup `npm ci`", or
