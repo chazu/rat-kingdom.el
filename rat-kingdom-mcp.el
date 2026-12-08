@@ -22,6 +22,18 @@
 ;;
 ;; The endpoint listens on the loopback interface only and answers
 ;; plain JSON over HTTP POST, which is all an agent needs for tools.
+;;
+;; Emacs answers a request only when its one thread comes back to the
+;; event loop.  A request that arrives while Emacs is busy waits in the
+;; kernel, in the queue of the listening socket.  That queue is
+;; `rat-kingdom-mcp-backlog' connections long.  With the five that Emacs
+;; gives a server by default, the sixth connection to a busy Emacs was
+;; reset at once, and its agent started without tools.
+;;
+;; The endpoint notes when a caller first lists or calls its tools
+;; (`rat-kingdom-mcp-silent-p').  An agent connects to its servers once,
+;; when its session starts, and does not try again.  So a caller that was
+;; given its URL and has stayed silent has no rat-kingdom tools.
 
 ;;; Code:
 
@@ -149,8 +161,43 @@ Any token RUN had before stops working."
   (let ((token (secure-hash 'sha256
                             (format "%s%s%s%s" run (random) (float-time)
                                     (emacs-pid)))))
-    (puthash token (list :run run :role role) rat-kingdom-mcp--grants)
+    ;; `:offered' and `:contact' are here from the start, so that
+    ;; setting them changes this list and not a copy.
+    (puthash token (list :run run :role role :offered nil :contact nil)
+             rat-kingdom-mcp--grants)
     token))
+
+(defun rat-kingdom-mcp--grant-of (run)
+  "Return the context of the token granted to RUN, or nil."
+  (catch 'found
+    (maphash (lambda (_token context)
+               (when (equal (plist-get context :run) run)
+                 (throw 'found context)))
+             rat-kingdom-mcp--grants)
+    nil))
+
+(defun rat-kingdom-mcp--note-contact (context)
+  "Note in CONTEXT, a caller's context, that the caller has its tools."
+  (unless (plist-get context :contact)
+    (plist-put context :contact t)))
+
+(defun rat-kingdom-mcp-contact-p (run)
+  "Return non-nil if the agent of RUN has listed or called its tools.
+That is so only after `tools/list' or `tools/call' was answered for the
+token RUN holds now."
+  (and (plist-get (rat-kingdom-mcp--grant-of run) :contact) t))
+
+(defun rat-kingdom-mcp-silent-p (run)
+  "Return non-nil if the agent of RUN was given the endpoint and never used it.
+That is: RUN holds a token, `rat-kingdom-mcp-url' made the URL for it,
+and no `tools/list' or `tools/call' has arrived with it.  An agent
+lists a server's tools when it connects, as its session starts, so an
+agent that is silent long after that has no rat-kingdom tools.  A run
+with no token, or whose URL was never made, is not silent: nothing was
+offered to it."
+  (when-let* ((context (rat-kingdom-mcp--grant-of run)))
+    (and (plist-get context :offered)
+         (not (plist-get context :contact)))))
 
 ;;;; JSON-RPC
 
@@ -170,9 +217,11 @@ Return the reply as a property list, or nil for a notification."
                                            :version "0.1.0"))))
           ("ping" (result (make-hash-table)))
           ("tools/list"
+           (rat-kingdom-mcp--note-contact context)
            (result (list :tools (vconcat (rat-kingdom-mcp-tool-list
                                           (plist-get context :role))))))
           ("tools/call"
+           (rat-kingdom-mcp--note-contact context)
            (pcase-let ((`(,text . ,failed)
                         (rat-kingdom-mcp-call context (alist-get 'name params)
                                               (alist-get 'arguments params))))
@@ -185,6 +234,14 @@ Return the reply as a property list, or nil for a notification."
                                                method)))))))))
 
 ;;;; HTTP
+
+(defconst rat-kingdom-mcp-backlog 128
+  "How many connections may wait for the endpoint while Emacs is busy.
+It is the backlog of the listening socket.  A connection made while
+that many wait is refused or reset, and the agent that made it starts
+without its tools.  Emacs gives a server a backlog of five unless it
+is told otherwise.  The system may hold fewer than this: on macOS the
+limit is kern.ipc.somaxconn, by default 128.")
 
 (defvar rat-kingdom-mcp--server nil
   "The listening process, or nil.")
@@ -268,14 +325,40 @@ Return nil if none has arrived in full.  The request is
           process "500 Internal Server Error"
           (json-serialize (list :error (error-message-string err)))))))))
 
+(defun rat-kingdom-mcp--sentinel (process event)
+  "Read at once what the caller of the new connection PROCESS has sent.
+EVENT says what happened to PROCESS; a connection the endpoint has
+just accepted has an EVENT that starts with \"open\".
+
+In one pass of its event loop Emacs accepts a connection, and it reads
+the request in a later pass.  Before each pass it runs every timer
+that is due.  So when Emacs always has work due, a caller waited two
+passes for the shortest answer, and an agent gives up after 30
+seconds.  A caller has sent its request by the time it is accepted, so
+the request is read and answered here, in the pass that accepted it.
+No timer runs meanwhile, and no other process is read.
+
+Emacs still accepts only one connection of the endpoint in a pass, so
+the last of several callers that connect at one moment waits a pass
+for each of the others."
+  (when (and (string-prefix-p "open" event)
+             (process-live-p process))
+    (accept-process-output process 0 nil 1)))
+
 (defun rat-kingdom-mcp-url (token)
-  "Return the endpoint's URL for TOKEN, starting the endpoint if needed."
+  "Return the endpoint's URL for TOKEN, starting the endpoint if needed.
+The caller TOKEN was granted to counts from now on as offered the
+endpoint; see `rat-kingdom-mcp-silent-p'."
   (unless (process-live-p rat-kingdom-mcp--server)
     (setq rat-kingdom-mcp--server
           (make-network-process
-           :name "rat-kingdom-mcp" :server t :host "127.0.0.1" :service 0
+           :name "rat-kingdom-mcp" :server rat-kingdom-mcp-backlog
+           :host "127.0.0.1" :service 0
            :family 'ipv4 :coding 'binary :noquery t
-           :filter #'rat-kingdom-mcp--filter)))
+           :filter #'rat-kingdom-mcp--filter
+           :sentinel #'rat-kingdom-mcp--sentinel)))
+  (when-let* ((context (gethash token rat-kingdom-mcp--grants)))
+    (plist-put context :offered t))
   (format "http://127.0.0.1:%d/mcp/%s"
           (process-contact rat-kingdom-mcp--server :service) token))
 

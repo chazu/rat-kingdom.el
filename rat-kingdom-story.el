@@ -68,6 +68,21 @@
 ;; running states, a story is archived, the watchdog looks, or Emacs
 ;; reconciles.
 ;;
+;; Workers are not started all at once.  After one is started, the next
+;; waits in the same queue until `rat-kingdom-story-start-interval'
+;; seconds have passed, and a timer serves the queue then.  Starting a
+;; worker holds Emacs for some seconds, and a new session connects to
+;; the rat-kingdom endpoint in the seconds after its start.  While Emacs
+;; is held it cannot answer, and a session that gets no answer has no
+;; rat-kingdom tools for the rest of its life.
+;;
+;; The watchdog finds a worker that started without those tools
+;; \(`rat-kingdom-run-toolless-p'), stops it, and starts another in the
+;; same worktree with a note that names the commits already on the
+;; branch.  It does that `rat-kingdom-story-tool-retries' times for one
+;; story.  After that the story stops at its failure place with the
+;; reason (`rat-kingdom-story-replace-toolless').
+;;
 ;; A story names the agent its workers run, `:agent' on its token,
 ;; fixed when it starts: "claude" or "codex", or another kind of
 ;; rat-kingdom-agent-shell.el.  Every worker it is given, after a failed
@@ -83,6 +98,7 @@
 ;;; Code:
 
 (require 'cl-lib)
+(require 'seq)
 (require 'subr-x)
 (require 'rat-kingdom-space)
 (require 'rat-kingdom-reaction)
@@ -132,6 +148,30 @@ given one, oldest first, as workers end."
 
 (defconst rat-kingdom-story-free-worker "a free worker"
   "What a story queued for a worker is `:awaiting'.")
+
+(defcustom rat-kingdom-story-start-interval 10
+  "Least seconds between the starts of two workers, or nil for none.
+A story whose worker would start sooner than this after another run
+was recorded waits for a free worker, as it does at the worker limit,
+and is given one when the time has passed.  Starting a worker holds
+Emacs for some seconds, and a new agent connects to the rat-kingdom
+endpoint in the seconds after its start.  If Emacs does not answer
+then, the agent has no rat-kingdom tools.  The interval leaves each
+new agent that time."
+  :type '(choice (const :tag "No interval" nil) number)
+  :group 'rat-kingdom)
+
+(defcustom rat-kingdom-story-tool-retries 1
+  "How many workers of one story are replaced for lack of tools.
+A worker whose agent started without the rat-kingdom tools
+\(`rat-kingdom-run-toolless-p') is stopped, and a new worker is started
+in its place.  After this many replacements in a row, the story is
+stopped at its failure place with the reason.  A replacement is not
+one of the story's `rat-kingdom-story-attempts'.  The count starts
+again when a worker of the story reports, and when the story is moved
+by hand."
+  :type 'integer
+  :group 'rat-kingdom)
 
 (defcustom rat-kingdom-story-watch-interval 60
   "Seconds between looks for stuck stories while `rat-kingdom-mode' is on."
@@ -183,6 +223,11 @@ step in its worktree.")
 
 (defvar rat-kingdom-story--gate-timers (make-hash-table :test #'equal)
   "Hash table from story id to the timer that opens its timed gate.")
+
+(defvar rat-kingdom-story--dequeue-timer nil
+  "The timer that serves the queue for a free worker again, or nil.
+It is set while a story waits only for
+`rat-kingdom-story-start-interval' to pass.")
 
 ;;;; Tokens
 
@@ -804,6 +849,26 @@ is in your worktree. Before you change anything, look at \
                        (rat-kingdom-story--brief-sections space story run-id)
                        ""))))
 
+(defun rat-kingdom-story--start-wait (space &optional now)
+  "Return the seconds until another worker may be started in SPACE, or nil.
+A worker may be started `rat-kingdom-story-start-interval' seconds
+after the newest run of any story was recorded (its `:recorded').  nil
+means one may be started now.  NOW is the time to count from, by
+default the space's time now.  A run recorded in the future, as after
+the clock was set back, does not count."
+  (when-let* ((interval rat-kingdom-story-start-interval)
+              ((> interval 0))
+              (now (or now (funcall rat-kingdom-space-now-function)))
+              (newest (cl-loop for run in (rat-kingdom-run-list space)
+                               for recorded = (plist-get run :recorded)
+                               when (and (plist-get run :story)
+                                         (numberp recorded)
+                                         (<= recorded now))
+                               maximize recorded))
+              (wait (- (+ newest interval) now))
+              ((> wait 0)))
+    wait))
+
 (defun rat-kingdom-story--worker-free-p (space id)
   "Return non-nil if the story ID in SPACE may start a worker now.
 The limit is the configuration's `:max-workers', set only globally,
@@ -811,20 +876,45 @@ by default `rat-kingdom-story-max-workers'.  A story whose worktree is
 being set up counts as a running worker: it holds the place of the worker
 that starts as soon as the setup succeeds, so that worker never goes
 over the limit and a queued story cannot take its place meanwhile.
-ID itself is not counted, since starting a new worker stops the old."
+ID itself is not counted, since starting a new worker stops the old.
+No worker may start while `rat-kingdom-story--start-wait' says that
+another was started too short a time ago."
   (let ((limit (rat-kingdom-config-get space :max-workers)))
-    (or (null limit)
-        (< (+ (cl-count-if (lambda (run)
-                             (and (plist-get run :story)
-                                  (not (equal (plist-get run :story) id))
-                                  (member (plist-get run :state)
-                                          '("starting" "working"))))
-                           (rat-kingdom-run-list space))
-              (cl-count-if-not (lambda (story)
-                                 (equal (plist-get story :identity) id))
-                               (rat-kingdom-space-scan
-                                space '(story :awaiting setup))))
-           limit))))
+    (and (null (rat-kingdom-story--start-wait space))
+         (or (null limit)
+             (< (+ (cl-count-if (lambda (run)
+                                  (and (plist-get run :story)
+                                       (not (equal (plist-get run :story) id))
+                                       (member (plist-get run :state)
+                                               '("starting" "working"))))
+                                (rat-kingdom-run-list space))
+                   (cl-count-if-not (lambda (story)
+                                      (equal (plist-get story :identity) id))
+                                    (rat-kingdom-space-scan
+                                     space '(story :awaiting setup))))
+                limit)))))
+
+(defun rat-kingdom-story--dequeue-timer-fired (space)
+  "Serve the queue for a free worker in SPACE, if SPACE is still open."
+  (setq rat-kingdom-story--dequeue-timer nil)
+  (when (rat-kingdom-space-db space)
+    (rat-kingdom-story-dequeue space)))
+
+(defun rat-kingdom-story--dequeue-later (space)
+  "Serve the queue in SPACE again when the next worker may be started.
+Nothing is done unless a story is queued and
+`rat-kingdom-story--start-wait' gives a time to wait.  One timer is
+kept, `rat-kingdom-story--dequeue-timer'.  A change to a run, the
+watchdog and reconciling serve the queue too, so a lost timer delays a
+start and does not lose it."
+  (when-let* ((wait (rat-kingdom-story--start-wait space))
+              ((rat-kingdom-space-rd
+                space (list 'story :awaiting rat-kingdom-story-free-worker)))
+              ((not (and (timerp rat-kingdom-story--dequeue-timer)
+                         (memq rat-kingdom-story--dequeue-timer timer-list)))))
+    (setq rat-kingdom-story--dequeue-timer
+          (run-at-time (+ wait 0.05) nil
+                       #'rat-kingdom-story--dequeue-timer-fired space))))
 
 (defun rat-kingdom-story--worktree (story)
   "Return the worktree of the token STORY, whether or not it exists yet."
@@ -837,7 +927,9 @@ ID itself is not counted, since starting a new worker stops the old."
 (defun rat-kingdom-story--spawn (space story workflow step)
   "Begin STEP of WORKFLOW for the taken token STORY in SPACE.
 Give the story a worktree, unless it has one, and a new worker.  If no
-worker is free, queue it instead; that is not an attempt.  If the
+worker is free, or another was started less than
+`rat-kingdom-story-start-interval' seconds ago, queue it instead; that
+is not an attempt.  If the
 repository has a setup (`rat-kingdom-story-commands') and the worktree
 is new, or its setup did not succeed, run the setup first and wait for
 it; the worker is started when it succeeds, by
@@ -855,7 +947,8 @@ the step's `:attempts', else the configuration's."
        :reason (format "Gave up after %d workers. The last reason: %s"
                        limit (or (plist-get payload :reason) "none recorded"))))
      ((not (rat-kingdom-story--worker-free-p space id))
-      (rat-kingdom-story--wait space story step rat-kingdom-story-free-worker))
+      (rat-kingdom-story--wait space story step rat-kingdom-story-free-worker)
+      (rat-kingdom-story--dequeue-later space))
      (t
       (let* ((repo (rat-kingdom-story--repo space story))
              (path (plist-get repo :path))
@@ -940,7 +1033,9 @@ the step's `:attempts', else the configuration's."
 
 (defun rat-kingdom-story-dequeue (space)
   "Give queued stories in SPACE workers, oldest first, while any is free.
-Return the ids of the stories whose step was begun again."
+A story that still waits only for `rat-kingdom-story-start-interval'
+to pass is served again by a timer when it has.  Return the ids of the
+stories whose step was begun again."
   (let (started)
     (dolist (story (rat-kingdom-space-scan
                     space (list 'story :awaiting rat-kingdom-story-free-worker)))
@@ -950,6 +1045,7 @@ Return the ids of the stories whose step was begun again."
                                       :actor "engine")
             (rat-kingdom-story--enter space story)
             (push (plist-get story :identity) started)))))
+    (rat-kingdom-story--dequeue-later space)
     (nreverse started)))
 
 ;;;; Checking
@@ -1926,7 +2022,9 @@ CHANGES is merged into its payload."
                               (car rat-kingdom-reaction-tuples) :to
                               :commit (plist-get result :commit)
                               :summary (plist-get result :summary)
-                              :checks (plist-get result :checks))))
+                              :checks (plist-get result :checks)
+                              ;; A worker that reports has its tools.
+                              :tool-retries nil)))
 
 (rat-kingdom-defreaction rat-kingdom-story-worker-blocked
   "Move on a story whose worker reported that it cannot go on."
@@ -1938,7 +2036,8 @@ CHANGES is merged into its payload."
                                             (rat-kingdom-run-label
                                              (rat-kingdom-run-get
                                               rat-kingdom-reaction-space $run))
-                                            $why)))
+                                            $why)
+                            :tool-retries nil))
 
 (rat-kingdom-defreaction rat-kingdom-story-worker-gone
   "Stop a story whose worker's session ended before it reported."
@@ -2073,7 +2172,8 @@ That is its check, setup or run, its worker, and the timer of its gate."
 Its worker is stopped and a running check is abandoned; no file is
 touched.  A child story it waits for is cancelled first.  NOTE says why
 and reaches the next worker.  ACTOR is who moved it.  The step taken
-from PLACE then begins as usual."
+from PLACE then begins as usual.  The counts of its workers, and of
+those replaced for lack of tools, start again."
   (let* ((story (or (rat-kingdom-story-get space id)
                     (error "There is no story called %s" id)))
          (workflow (or (rat-kingdom-story--workflow space story)
@@ -2090,7 +2190,8 @@ from PLACE then begins as usual."
       (unless (rat-kingdom-space-in space (list 'story :id (plist-get story :id))
                                     :actor rat-kingdom-story--actor)
         (error "%s moved on meanwhile; look again" id))
-      (rat-kingdom-story--goto space story place :reason note :attempt 0))
+      (rat-kingdom-story--goto space story place :reason note :attempt 0
+                               :tool-retries nil))
     place))
 
 (defun rat-kingdom-story-cancel (space id &optional actor quiet)
@@ -2148,6 +2249,113 @@ sentence saying what is left."
                              :reason reason))))
     t))
 
+(defun rat-kingdom-story--work-so-far (space story)
+  "Return what is on the branch of the token STORY in SPACE, as sentences.
+That is the commits its branch has and its target lacks, newest first,
+at most twenty, each on a line of its own.  It is what a worker that
+could not report left behind, as far as Git knows."
+  (let* ((payload (plist-get story :payload))
+         (worktree (plist-get payload :worktree))
+         (branch (plist-get payload :branch))
+         (target (ignore-errors (rat-kingdom-story-target space story)))
+         (lines (and worktree branch target
+                     (file-directory-p worktree)
+                     (ignore-errors
+                       (split-string
+                        (rat-kingdom-git worktree "log" "--oneline" "-n" "21"
+                                         (format "%s..%s" target branch))
+                        "\n" t)))))
+    (cond
+     ((null lines)
+      (format "There are no commits on the branch %s yet." (or branch "")))
+     (t
+      (format "The commits already on the branch %s (newest first):\n%s%s"
+              branch
+              (mapconcat (lambda (line) (concat "  " line))
+                         (seq-take lines 20) "\n")
+              (if (nthcdr 20 lines) "\n  (and more)" ""))))))
+
+(defun rat-kingdom-story--replace-toolless (space story run now)
+  "Act on the token STORY in SPACE, whose worker RUN has no rat-kingdom tools.
+RUN is the record of its run and NOW the time.  The worker is stopped.
+If fewer than `rat-kingdom-story-tool-retries' workers of the story
+were replaced before, a new worker is started in the same place, told
+why and which commits are on the branch; that is not one of the
+story's attempts.  Otherwise the story goes to its failure place with
+the reason, and stops there."
+  (let* ((payload (plist-get story :payload))
+         (retries (or (plist-get payload :tool-retries) 0))
+         (label (rat-kingdom-run-label run))
+         (minutes (max 1 (round (- now (plist-get run :launched)) 60))))
+    ;; Stopped first, so that it changes nothing more in the worktree.
+    (rat-kingdom-run-stop space (plist-get run :id))
+    (let ((work (rat-kingdom-story--work-so-far space story)))
+      (rat-kingdom-space-with-transaction space
+        (when (rat-kingdom-space-in space (list 'story :id (plist-get story :id))
+                                    :actor "engine")
+          (if (>= retries rat-kingdom-story-tool-retries)
+              (rat-kingdom-story--fail
+               space story
+               (format "The worker %s started without the rat-kingdom tools%s; \
+no new worker was started.
+Its agent did not connect to the rat-kingdom endpoint in Emacs when its \
+session started, so it could not call finish, block, inbox or note_fact. \
+It was stopped after %d minutes. The usual cause is that Emacs was too busy \
+to answer in the seconds after the session started.
+%s
+The worktree is %s; it may hold changes that are not committed.
+When Emacs is less busy, move the story to its first place for a new worker."
+                       label
+                       (pcase retries
+                         (0 "")
+                         (1 ", and so did the worker before it")
+                         (_ (format ", and so did the %d workers before it"
+                                    retries)))
+                       minutes work (plist-get payload :worktree)))
+            (message "rat-kingdom: %s: the worker %s started without the \
+rat-kingdom tools; starting another"
+                     (plist-get story :identity) label)
+            (let ((story
+                   (rat-kingdom-story--goto
+                    space story (plist-get payload :at)
+                    :reason (format "The worker before you, %s, started \
+without the rat-kingdom tools: its agent did not connect to Emacs when its \
+session started. It could work, but it could not report, so it was stopped \
+after %d minutes and you take its place.
+%s
+It may also have left changes that are not committed: look at `git status`. \
+Read that work before you build on it."
+                                    label minutes work)
+                    :tool-retries (1+ retries)
+                    ;; Its worker never had a chance, so it is not counted.
+                    :attempt (max 0 (1- (or (plist-get payload :attempt) 1))))))
+              ;; Begun here, as for a worker cut off by a restart, so
+              ;; that a queued story does not take this worker place.
+              (rat-kingdom-space-in space (list 'story :id (plist-get story :id))
+                                    :actor "engine")
+              (rat-kingdom-story--enter space story))))))))
+
+(defun rat-kingdom-story-replace-toolless (space)
+  "Replace each worker in SPACE that started without the rat-kingdom tools.
+A worker is such while `rat-kingdom-run-toolless-p' says so: its agent
+was given the rat-kingdom endpoint, and has not listed its tools long
+after it was started.  It can work but can never report, so its story
+would wait for ever.  The worker is stopped, and a new one is started
+in the same worktree, with a note that names the commits already on
+the branch.  After `rat-kingdom-story-tool-retries' replacements in a
+row the story is stopped at its failure place instead, with the
+reason, and the king is told as for any stopped story.  The watchdog
+calls this.  Return the ids of the stories acted on."
+  (let ((now (funcall rat-kingdom-space-now-function))
+        acted)
+    (dolist (story (rat-kingdom-space-scan space '(story :awaiting worker)))
+      (when-let* ((id (plist-get (plist-get story :payload) :run))
+                  (run (rat-kingdom-run-get space id))
+                  ((rat-kingdom-run-toolless-p run now)))
+        (rat-kingdom-story--replace-toolless space story run now)
+        (push (plist-get story :identity) acted)))
+    (nreverse acted)))
+
 (defun rat-kingdom-story--time-limit (space story step awaiting)
   "Return the seconds STEP of the token STORY in SPACE may take, or nil.
 AWAITING is what the story waits for.  A setup in a worker's worktree
@@ -2178,10 +2386,14 @@ picked up.  A story queued for a free worker is not stuck; the queue is
 served first, in case a worker is free.  Nor is a story at a gate or
 waiting for its child, which has no process, unless its step has a
 `:timeout' and has run past it.  Timed gates whose time has come are
-opened first, by `rat-kingdom-story-open-gates'.  Return how many were
-newly reported."
+opened first, by `rat-kingdom-story-open-gates'.  A worker that started
+without the rat-kingdom tools is replaced, or its story stopped, by
+`rat-kingdom-story-replace-toolless'; that is not a report.  Return
+how many were newly reported."
   (rat-kingdom-story-open-gates space)
   (rat-kingdom-story-dequeue space)
+  (with-demoted-errors "rat-kingdom: replacing a worker without tools: %S"
+    (rat-kingdom-story-replace-toolless space))
   (let ((now (funcall rat-kingdom-space-now-function))
         (count 0))
     (dolist (story (rat-kingdom-story-list space))

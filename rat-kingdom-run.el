@@ -25,6 +25,16 @@
 ;; The state says what the agent reported, never what its process did:
 ;; only `finish' makes a run ready.
 ;;
+;; A run's record has `:recorded', when it was recorded, and
+;; `:launched', when its agent was started.  A worker reports through
+;; the tools of the rat-kingdom endpoint (rat-kingdom-mcp.el), and its
+;; agent connects to the endpoint only when its session starts.  If that
+;; connection fails, the worker can work but can never report.
+;; `rat-kingdom-run-toolless-p' says when that has happened: the agent
+;; was given the endpoint and has not listed its tools
+;; `rat-kingdom-run-connect-timeout' seconds after it was started.
+;; rat-kingdom-story.el replaces such a worker.
+;;
 ;; The reaction `rat-kingdom-run-launch' starts the agent of any run
 ;; that is `starting', so a run recorded just before a crash is started
 ;; after it.
@@ -179,6 +189,19 @@ is where the agent-shell backend keeps the worker's own transcript."
   :type '(repeat string)
   :group 'rat-kingdom)
 
+(defcustom rat-kingdom-run-connect-timeout 180
+  "Seconds an agent may take to list its rat-kingdom tools, or nil.
+An agent connects to the rat-kingdom endpoint when its session starts,
+and lists its tools then.  A run whose agent was given the endpoint
+and has not listed its tools this long after it was started has no
+rat-kingdom tools, and never will: see `rat-kingdom-run-toolless-p'.
+Claude Code gives up on a server after 30 seconds, so the default
+leaves time for a session that is slow to start.  nil means that no
+run is ever taken to be without tools; use it for an agent kind that
+does not list its tools when its session starts."
+  :type '(choice (const :tag "Never" nil) number)
+  :group 'rat-kingdom)
+
 (defvar rat-kingdom-run--handles (make-hash-table :test #'equal)
   "Hash table from run id to the handle its backend returned.")
 
@@ -320,8 +343,8 @@ MODEL, if given, is the Claude model id the agent runs; see
 is the id of an agent session to take up again, which must be one
 AGENT started.  NAME is the rat's name; a run in any role but the
 king's is given the next one, `rat-kingdom-run-new-name', unless it is
-given.  A run of that name that is over is replaced.  Return the
-record."
+given.  A run of that name that is over is replaced.  The record has
+`:recorded', the time now.  Return the record."
   (when-let* ((old (rat-kingdom-run-get space id)))
     (when (or (rat-kingdom-run-live-p id)
               (equal (plist-get old :state) "starting"))
@@ -336,7 +359,8 @@ record."
                     (and agent (list :agent (format "%s" agent)))
                     (and model (list :model model))
                     (list :worktree worktree :branch branch :target target
-                          :prompt prompt :resume resume))
+                          :prompt prompt :resume resume
+                          :recorded (funcall rat-kingdom-space-now-function)))
    :actor "engine")
   (rat-kingdom-run-get space id))
 
@@ -364,7 +388,8 @@ Return the new record, or nil if there is no such run."
 
 (defun rat-kingdom-run--launch (space id)
   "Start the agent of the run ID in SPACE and mark the run working.
-If it cannot be started, the run is marked exited, with the error."
+The record is given `:launched', the time now.  If the agent cannot be
+started, the run is marked exited, with the error."
   (let ((run (rat-kingdom-run-get space id)))
     (condition-case err
         (progn
@@ -372,7 +397,9 @@ If it cannot be started, the run is marked exited, with the error."
                    (funcall (rat-kingdom-run--backend :start)
                             run (plist-get run :prompt))
                    rat-kingdom-run--handles)
-          (rat-kingdom-run-update space id :state "working"))
+          (rat-kingdom-run-update
+           space id :state "working"
+           :launched (funcall rat-kingdom-space-now-function)))
       (error
        (remhash id rat-kingdom-run--handles)
        (rat-kingdom-mcp-revoke id)
@@ -451,6 +478,24 @@ interrupted when Emacs next starts."
       (when-let* ((run (rat-kingdom-run-get space id))
                   ((member (plist-get run :state) '("starting" "working"))))
         (rat-kingdom-run-update space id :state "exited")))))
+
+(defun rat-kingdom-run-toolless-p (run &optional now)
+  "Return non-nil if the agent of RUN, a run record, has no rat-kingdom tools.
+That is so when RUN is working, its agent was started in this Emacs
+and given the rat-kingdom endpoint, the agent has not listed or called
+its tools (`rat-kingdom-mcp-silent-p'), and more than
+`rat-kingdom-run-connect-timeout' seconds have passed since RUN was
+started.  NOW is the time to count to, by default the space's time
+now.  Such an agent can work, but it cannot call `finish', `block',
+`inbox' or `note_fact', so its run would stay working for ever."
+  (when-let* ((limit rat-kingdom-run-connect-timeout)
+              (launched (plist-get run :launched))
+              (id (plist-get run :id)))
+    (and (equal (plist-get run :state) "working")
+         (rat-kingdom-run-live-p id)
+         (rat-kingdom-mcp-silent-p id)
+         (> (- (or now (funcall rat-kingdom-space-now-function)) launched)
+            limit))))
 
 (defun rat-kingdom-run-reconcile (space)
   "Mark interrupted every run in SPACE whose agent is not in this Emacs.
