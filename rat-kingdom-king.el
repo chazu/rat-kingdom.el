@@ -165,6 +165,13 @@ show it with a2ui: call `a2ui_catalog` once for the components, then \
 `render_a2ui` a diagram, a table or a side-by-side. Keep the text answer \
 complete. Skip it for short factual answers, and if the a2ui tools are not \
 available.
+- When you name a work item (a story, task, ticket, pull request, doc, \
+milestone or phase), say what it is in plain words, for example \"the Argo \
+CD login fix (ENG-10252)\" or \"the Stripe and dbt identities (PR #118)\". \
+Never use an id or a short label such as S3b, g7d, M1 or D-2166 alone. Put \
+the id in parentheses after the description, or leave it out. This applies \
+to every reply, every status list, every \"Next:\" line and every spoken \
+part.
 - Call `compact_self` when the user asks, or when the conversation is long \
 and mostly about finished work.
 - Keep answers to the user short. They can always ask for more."

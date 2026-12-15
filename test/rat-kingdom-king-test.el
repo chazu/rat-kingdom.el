@@ -781,6 +781,20 @@ Cancel any timer for another try at it afterwards."
   (should (string-search "Call `compact_self` when the user asks"
                          (rat-kingdom-king-instructions))))
 
+(ert-deftest rat-kingdom-king-test-names-work-items-in-plain-words ()
+  (let ((text (replace-regexp-in-string "[ \n]+" " "
+                                        (rat-kingdom-king-instructions))))
+    (should (string-search "When you name a work item (a story, task, \
+ticket, pull request, doc, milestone or phase), say what it is in plain \
+words" text))
+    (should (string-search "\"the Argo CD login fix (ENG-10252)\"" text))
+    (should (string-search "Never use an id or a short label such as S3b, \
+g7d, M1 or D-2166 alone." text))
+    (should (string-search "Put the id in parentheses after the \
+description, or leave it out." text))
+    (should (string-search "every \"Next:\" line and every spoken part"
+                           text))))
+
 ;;;; Tasks
 
 (ert-deftest rat-kingdom-king-test-status-lists-available-tasks ()
