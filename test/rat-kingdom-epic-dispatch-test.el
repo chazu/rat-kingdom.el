@@ -316,7 +316,7 @@ starts until epic_resume. Its stories in progress carry on: %s." a))))
       ;; One message, which says what waits on it.
       (let ((news (rat-kingdom-king-test--news space)))
         (should (eql (length news) 1))
-        (should (string-prefix-p (format "%s (Base) has stopped at blocked. \
+        (should (string-prefix-p (format "Base (%s) has stopped at blocked. \
 Reason: The worker %s is blocked: The base is unclear."
                                          a (rat-kingdom-run-label (concat a ".1")))
                                  (car news)))
@@ -346,7 +346,7 @@ blocked: The base is unclear. Waiting on it: T-3"
     (let ((a (rat-kingdom-epic-dispatch-test--story space "T-2")))
       (rat-kingdom-king-test--ok "story_cancel" `(story . ,a))
       (should (equal (rat-kingdom-king-test--news space)
-                     (list (format "%s (Base) was cancelled.
+                     (list (format "Base (%s) was cancelled.
 Its task T-2 of the epic T-1 (Plan) is now held: the engine will not start it \
 again by itself. If it should be done after all, call epic_retry with T-1 and \
 T-2." a))))
@@ -549,7 +549,7 @@ them by merged stories. The br epic T-1 is closed."
     (let* ((answer (rat-kingdom-king-test--ok "story_start" '(repo . "demo")
                                               '(task . "T-3")))
            (b (rat-kingdom-epic-dispatch-test--story space "T-3")))
-      (should (string-search ", as a story of the epic T-1. You" answer))
+      (should (string-search ", as a story of the epic Plan (T-1). You" answer))
       (should (equal (rat-kingdom-story-test--get space b :epic) "T-1"))
       ;; Resuming starts only the other.
       (rat-kingdom-king-test--ok "epic_resume" '(epic . "T-1"))
@@ -620,9 +620,9 @@ them by merged stories. The br epic T-1 is closed."
 Available tasks:" b b c)
                                status))
         ;; The story's own line names its epic.
-        (should (string-search (format "- %s [demo] blocked (stopped), " b)
+        (should (string-search (format "- Left (%s) [demo] blocked (stopped), " b)
                                status))
-        (should (string-search ", claude, epic T-1: Left" status)))
+        (should (string-search ", claude, epic Plan (T-1)" status)))
       (let ((show (rat-kingdom-king-test--ok "epic_show" '(epic . "T-1"))))
         (should (string-prefix-p "Epic T-1 in demo: Plan
 State: running, started " show))
@@ -639,11 +639,11 @@ progress | %s at blocked (stopped) | default (claude) | - |" b)
                                show))
         (should (string-search "| T-5 | Join | open, waiting | - | default \
 (claude) | T-3, T-4 |" show)))
-      (should (string-search "Task: T-3, of the epic T-1 (Plan)"
+      (should (string-search "Task: T-3, of the epic Plan (T-1)"
                              (rat-kingdom-king-test--ok "story_show"
                                                         `(story . ,b))))
       ;; An archived story still says it.
-      (should (string-search "Task: T-4, of the epic T-1 (Plan)"
+      (should (string-search "Task: T-4, of the epic Plan (T-1)"
                              (rat-kingdom-king-test--ok "story_show"
                                                         `(story . ,c)))))
     (should-not (rat-kingdom-reaction-failures space))))

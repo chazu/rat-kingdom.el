@@ -111,14 +111,14 @@ repository's |"))
     (should (equal (mapcar (lambda (entry) (plist-get (car entry) :id))
                            rat-kingdom-story-test--started)
                    '("king")))
-    (should (string-search "- T-2 [demo] P1 task: Base (epic T-1)"
+    (should (string-search "- Base (T-2) [demo] P1 task (epic T-1)"
                            (rat-kingdom-king-test--ok "status")))
     ;; When a is closed, b and c are ready, and d still waits.
     (rat-kingdom-task-test--set fake "T-2" "closed")
     (rat-kingdom-task-project space "demo")
     (should (equal (sort (rat-kingdom-task-test--available space) #'string<)
                    '("T-3" "T-4")))
-    (should (string-search "- T-3 [demo] P? task: Left (epic T-1, agent codex)"
+    (should (string-search "- Left (T-3) [demo] P? task (epic T-1, agent codex)"
                            (rat-kingdom-king-test--ok "status")))
     (rat-kingdom-task-test--set fake "T-3" "closed")
     (rat-kingdom-task-project space "demo")
@@ -341,7 +341,7 @@ Nothing has been started."))
     ;; Ready once both are closed, with its epic and agent in status.
     (rat-kingdom-task-test--set fake "T-1" "closed")
     (rat-kingdom-task-test--set fake "T-2" "closed")
-    (should (string-search "- T-4 [demo] P1 feature: Third (epic E-1, agent \
+    (should (string-search "- Third (T-4) [demo] P1 feature (epic E-1, agent \
 codex)"
                            (rat-kingdom-king-test--ok "status")))
     ;; One with nothing to wait for is ready at once.
@@ -386,11 +386,11 @@ chore")
                               :labels (rat-kingdom-task-labels "codex" nil)))))
     (let ((rat-kingdom-default-agent 'claude))
       (rat-kingdom-king-test--start space)
-      (should (string-search "- T-3 [demo] P2 task: Labelled (agent codex)"
+      (should (string-search "- Labelled (T-3) [demo] P2 task (agent codex)"
                              (rat-kingdom-king-test--ok "status")))
       (let* ((answer (rat-kingdom-king-test--ok "story_start" '(repo . "demo")
                                                 '(task . "T-3")))
-             (id (progn (string-match "Started \\(S-[0-9a-f]+\\)" answer)
+             (id (progn (string-match "Started Labelled (\\(S-[0-9a-f]+\\))" answer)
                         (match-string 1 answer))))
         (should (string-search "with the workflow story and the agent codex \
 (the workflow and agent from the task's labels)" answer))
@@ -403,7 +403,7 @@ chore")
       (let* ((answer (rat-kingdom-king-test--ok "story_start" '(repo . "demo")
                                                 '(task . "T-4")
                                                 '(agent . "claude")))
-             (id (progn (string-match "Started \\(S-[0-9a-f]+\\)" answer)
+             (id (progn (string-match "Started Also (\\(S-[0-9a-f]+\\))" answer)
                         (match-string 1 answer))))
         (should (string-search "and the agent claude. You" answer))
         (should (equal (rat-kingdom-story-test--get space id :agent) "claude"))

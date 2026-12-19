@@ -143,7 +143,7 @@ of demo")))
       (let* ((answer (rat-kingdom-king-test--ok
                       "story_start" '(repo . "demo") '(title . "Add a file")
                       '(description . "Add it.") '(target . "feature")))
-             (id (progn (string-match "Started \\(S-[0-9a-f]+\\)" answer)
+             (id (progn (string-match "Started Add a file (\\(S-[0-9a-f]+\\))" answer)
                         (match-string 1 answer))))
         (should (string-search "; it is cut from and merges into feature"
                                answer))
@@ -583,7 +583,7 @@ rk/integration."))
     (let* ((answer (rat-kingdom-king-test--ok "story_start" '(repo . "demo")
                                               '(task . "T-3")))
            (story (rat-kingdom-epic-dispatch-test--story space "T-3")))
-      (should (string-search ", as a story of the epic T-1; it is cut from \
+      (should (string-search ", as a story of the epic Plan (T-1); it is cut from \
 and merges into rk/epic/T-1." answer))
       (should (equal (rat-kingdom-story-test--get space story :target)
                      "rk/epic/T-1")))

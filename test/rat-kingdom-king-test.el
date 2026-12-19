@@ -87,7 +87,8 @@ run codex" (rat-kingdom-king-test--ok "status")))
                       "story_start" '(repo . "demo") '(title . "Add a file")
                       '(description . "Call it feature.txt.")
                       '(agent . "claude")))
-             (id (progn (string-match "Started \\(S-[0-9a-f]+\\)" answer)
+             (id (progn (should (string-match "Started Add a file (\\(S-[0-9a-f]+\\))"
+                                           answer))
                         (match-string 1 answer))))
         (should (string-search "and the agent claude" answer))
         (rat-kingdom-reaction-run space)
@@ -96,7 +97,7 @@ run codex" (rat-kingdom-king-test--ok "status")))
         (should (string-search (format "%s, working), "
                                        (rat-kingdom-run-label (concat id ".1")))
                                (rat-kingdom-king-test--ok "status")))
-        (should (string-match-p ", [0-9]+s, claude: Add a file"
+        (should (string-match-p ", [0-9]+s, claude"
                                 (rat-kingdom-king-test--ok "status")))
         (should (string-search "\nAgent: claude\n"
                                (rat-kingdom-king-test--ok "story_show"
@@ -105,7 +106,8 @@ run codex" (rat-kingdom-king-test--ok "status")))
       (let* ((answer (rat-kingdom-king-test--ok
                       "story_start" '(repo . "demo") '(title . "Another")
                       '(description . "D")))
-             (id (progn (string-match "Started \\(S-[0-9a-f]+\\)" answer)
+             (id (progn (should (string-match "Started Another (\\(S-[0-9a-f]+\\))"
+                                           answer))
                         (match-string 1 answer))))
         (should (string-search "and the agent codex" answer))
         (should (string-search "\nAgent: codex\n"
@@ -139,7 +141,8 @@ codex" (car answer))))
                     "story_start" '(repo . "demo") '(title . "Add a file")
                     '(description . "Call it feature.txt.")
                     '(model . "claude-opus-5-5")))
-           (id (progn (string-match "Started \\(S-[0-9a-f]+\\)" answer)
+           (id (progn (should (string-match "Started Add a file (\\(S-[0-9a-f]+\\))"
+                                           answer))
                       (match-string 1 answer))))
       (rat-kingdom-reaction-run space)
       (should (equal (plist-get (rat-kingdom-run-get space (concat id ".1"))
@@ -152,7 +155,8 @@ codex" (car answer))))
     (let* ((answer (rat-kingdom-king-test--ok
                     "story_start" '(repo . "demo") '(title . "Another")
                     '(description . "D")))
-           (id (progn (string-match "Started \\(S-[0-9a-f]+\\)" answer)
+           (id (progn (should (string-match "Started Another (\\(S-[0-9a-f]+\\))"
+                                           answer))
                       (match-string 1 answer))))
       (should-not (string-search "\nModel: "
                                  (rat-kingdom-king-test--ok "story_show"
@@ -189,7 +193,8 @@ codex" (car answer))))
                     "story_start" '(repo . "demo") '(title . "Add a file")
                     '(description . "Call it feature.txt.")
                     '(workflow . "story")))
-           (id (progn (string-match "Started \\(S-[0-9a-f]+\\)" answer)
+           (id (progn (should (string-match "Started Add a file (\\(S-[0-9a-f]+\\))"
+                                           answer))
                       (match-string 1 answer))))
       (should id)
       (should (string-search "Warning: The checkout" answer))
@@ -202,11 +207,11 @@ codex" (car answer))))
                     "story_start" '(repo . "demo") '(title . "T"))))
       (rat-kingdom-reaction-run space)
       (let ((status (rat-kingdom-king-test--ok "status")))
-        (should (string-search (format "- %s [demo] ready (waiting for worker \
+        (should (string-search (format "- Add a file (%s) [demo] ready (waiting for worker \
 %s, working)" id (rat-kingdom-run-label (concat id ".1")))
                                status))
         (should (string-search "Add a file" status)))
-      (should (string-search "no commits of its own yet"
+      (should (string-search (format "Add a file (%s) has no commits of its own yet." id)
                              (rat-kingdom-king-test--ok "story_diff"
                                                         `(story . ,id))))
       (should (cdr (rat-kingdom-king-test--call "verdict" `(story . ,id)
@@ -219,6 +224,7 @@ codex" (car answer))))
                        (rat-kingdom-king-test--news space)))
       (let ((show (rat-kingdom-king-test--ok "story_show" `(story . ,id)))
             (diff (rat-kingdom-king-test--ok "story_diff" `(story . ,id))))
+        (should (string-prefix-p (format "Add a file (%s) in demo\n" id) show))
         (should (string-search "waiting for review in step review" show))
         (should (string-search "Worker's summary: Added the file." show))
         (should (string-search "Check: pass (the repository has no check"
@@ -230,7 +236,7 @@ codex" (car answer))))
       (should (cdr (rat-kingdom-king-test--call "verdict" `(story . ,id)
                                                 '(value . "fix"))))
       (should (string-search
-               "goes back to a worker"
+               (format "Recorded. Add a file (%s) goes back to a worker" id)
                (rat-kingdom-king-test--ok "verdict" `(story . ,id)
                                           '(value . "fix")
                                           '(notes . "Add a newline."))))
@@ -241,7 +247,7 @@ codex" (car answer))))
       (rat-kingdom-story-test--work space id "second.txt")
       (rat-kingdom-story-test--settle space id)
       (should (string-search
-               "will be merged"
+               (format "Recorded. Add a file (%s) will be merged" id)
                (rat-kingdom-king-test--ok "verdict" `(story . ,id)
                                           '(value . "pass"))))
       (rat-kingdom-story-test--settle space id)
@@ -257,6 +263,7 @@ codex" (car answer))))
                           (rat-kingdom-space-ops space)))
       ;; A finished story can still be shown and its diff read.
       (let ((show (rat-kingdom-king-test--ok "story_show" `(story . ,id))))
+        (should (string-prefix-p (format "Add a file (%s) in demo\n" id) show))
         (should (string-search "(archived)" show))
         (should (string-search "Merged into rk/integration at" show)))
       (should (string-search "second.txt"
@@ -278,7 +285,7 @@ codex" (car answer))))
     (rat-kingdom-reaction-run space)
     ;; The king hears that it stopped, and why.
     (let ((news (car (rat-kingdom-king-test--news space))))
-      (should (string-search "S-1 (Add a file) has stopped at blocked" news))
+      (should (string-search "Add a file (S-1) has stopped at blocked" news))
       (should (string-search "Which file?" news)))
     (let ((status (rat-kingdom-king-test--ok "status")))
       (should (string-search "blocked (stopped)" status))
@@ -288,14 +295,14 @@ Which file?"
     (should (cdr (rat-kingdom-king-test--call "story_move" '(story . "S-1")
                                               '(place . "nowhere"))))
     (should (string-search
-             "S-1 is now at ready"
+             "Add a file (S-1) is now at ready"
              (rat-kingdom-king-test--ok "story_move" '(story . "S-1")
                                         '(place . "ready")
                                         '(note . "feature.txt"))))
     (rat-kingdom-reaction-run space)
     (should (string-search "feature.txt"
                            (rat-kingdom-story-test--prompt "S-1.2")))
-    (should (string-search "Cancelled S-1"
+    (should (string-search "Cancelled Add a file (S-1). Its worktree"
                            (rat-kingdom-king-test--ok "story_cancel"
                                                       '(story . "S-1"))))
     (should-not (rat-kingdom-story-get space "S-1"))
@@ -378,8 +385,8 @@ Which file?"
     (let ((sent (car rat-kingdom-story-test--sent)))
       (should (equal (car sent) "king"))
       (should (string-prefix-p "[rat-kingdom] " (cdr sent)))
-      (should (string-search "S-1 (Add a file) is merged" (cdr sent)))
-      (should (string-search "S-2 (Another) has stopped at blocked" (cdr sent)))
+      (should (string-search "Add a file (S-1) is merged" (cdr sent)))
+      (should (string-search "Another (S-2) has stopped at blocked" (cdr sent)))
       (should (string-search "Stuck here." (cdr sent))))
     (should-not (rat-kingdom-king-test--news space))
     (should-not rat-kingdom-king--retry)
@@ -804,18 +811,18 @@ description, or leave it out." text))
           (append (rat-kingdom-task-test-fake-tasks fake)
                   (list (list :id "T-0" :title "Zeroth" :status "open"
                               :priority 3 :type "task")
-                        (list :id "T-3" :title "Third" :status "open"
+                        (list :id "T-3" :title "Aardvark" :status "open"
                               :priority 1 :type "bug"))))
     ;; Status projects the tracker's ready tasks and lists them by
     ;; priority, then id.
     (should (string-search "Stories in progress:\n- none\n\nAvailable tasks:
-- T-1 [demo] P1 task: First
-- T-3 [demo] P1 bug: Third
-- T-0 [demo] P3 task: Zeroth"
+- First (T-1) [demo] P1 task
+- Aardvark (T-3) [demo] P1 bug
+- Zeroth (T-0) [demo] P3 task"
                            (rat-kingdom-king-test--ok "status")))
     ;; A tracker that fails does not stop status.
     (setf (rat-kingdom-task-test-fake-fail fake) t)
-    (should (string-search "- T-0 [demo] P3 task: Zeroth"
+    (should (string-search "- Zeroth (T-0) [demo] P3 task"
                            (rat-kingdom-king-test--ok "status")))
     (setf (rat-kingdom-task-test-fake-fail fake) nil)
     ;; Nothing ready.
@@ -835,8 +842,8 @@ description, or leave it out." text))
     (should (rat-kingdom-task-test--available space))
     (let* ((answer (rat-kingdom-king-test--ok "story_start" '(repo . "demo")
                                               '(task . "T-1")))
-           (id (progn (string-match "Started \\(S-[0-9a-f]+\\) for the task \
-T-1 with the workflow" answer)
+           (id (progn (string-match "Started First (\\(S-[0-9a-f]+\\)) for the task \
+First (T-1) with the workflow" answer)
                       (match-string 1 answer))))
       (should id)
       (should (equal (rat-kingdom-story-test--get space id :task) "T-1"))
@@ -861,7 +868,7 @@ task T-1" id)
     (let* ((answer (rat-kingdom-king-test--ok
                     "story_start" '(repo . "demo") '(task . "T-2")
                     '(description . "Fix it this way.")))
-           (id (progn (string-match "Started \\(S-[0-9a-f]+\\)" answer)
+           (id (progn (string-match "Started Second (\\(S-[0-9a-f]+\\))" answer)
                       (match-string 1 answer))))
       (should (member '(show "T-2") (rat-kingdom-task-test-fake-calls fake)))
       (should (equal (rat-kingdom-story-test--get space id :title) "Second"))
@@ -869,6 +876,50 @@ task T-1" id)
                      "Fix it this way.\n\nThis story works on the tracker \
 task T-2: Second"))
       (should (equal (rat-kingdom-story-test--get space id :task) "T-2")))))
+
+(ert-deftest rat-kingdom-king-test-title-first-with-distinct-task-title ()
+  (rat-kingdom-task-test-with-tracker (space fake)
+    (rat-kingdom-king-test--start space)
+    (let* ((title "Fix login (retry path)")
+           (answer (rat-kingdom-king-test--ok
+                    "story_start" '(repo . "demo") '(task . "T-1")
+                    (cons 'title title)))
+           (story (car (rat-kingdom-story-list space)))
+           (id (plist-get story :identity))
+           (name (format "%s (%s)" title id)))
+      ;; Readable names do not replace IDs in the story or the tracker.
+      (should id)
+      (should (string-prefix-p
+               (format "Started %s for the task First (T-1) with the workflow"
+                       name)
+               answer))
+      (should (equal (rat-kingdom-story-test--get space id :title) title))
+      (should (equal (rat-kingdom-story-test--get space id :task) "T-1"))
+      (should (member (list 'claim "T-1" id)
+                      (rat-kingdom-task-test-fake-calls fake)))
+      (should (string-search (format "- %s [demo]" name)
+                             (rat-kingdom-king-test--ok "status")))
+      ;; The ID, not the display name, remains the tool argument.
+      (should (cdr (rat-kingdom-king-test--call "story_show"
+                                               (cons 'story name))))
+      (should (string-prefix-p
+               (format "%s in demo\n" name)
+               (rat-kingdom-king-test--ok "story_show" (cons 'story id))))
+      (should (string-prefix-p
+               (format "Cancelled %s." name)
+               (rat-kingdom-king-test--ok "story_cancel" (cons 'story id))))
+      (should-not (rat-kingdom-story-get space id))
+      (should (string-prefix-p
+               (format "%s in demo\n" name)
+               (rat-kingdom-king-test--ok "story_show" (cons 'story id)))))))
+
+(ert-deftest rat-kingdom-king-test-title-first-when-titles-are-missing ()
+  (should (equal (rat-kingdom-story--title
+                  '(:identity "S-1" :payload (:title " ")))
+                 "Untitled story (S-1)"))
+  (should (equal (rat-kingdom-king--item-name "T-1" nil "Untitled task")
+                 "Untitled task (T-1)"))
+  (should (equal (rat-kingdom-king--item-name "E-1" nil) "E-1")))
 
 (ert-deftest rat-kingdom-king-test-story-start-errors-for-tasks ()
   (rat-kingdom-task-test-with-tracker (space fake)

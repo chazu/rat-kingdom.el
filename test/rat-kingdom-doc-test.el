@@ -222,7 +222,7 @@ STORY is the story that wrote it.  Return its id."
       (rat-kingdom-reaction-run space)
       ;; The king is asked to review, and told of the docs.
       (let ((news (car (last (rat-kingdom-king-test--news space)))))
-        (should (string-search "S-1 (Research S-1) is done and waits for your \
+        (should (string-search "Research S-1 (S-1) is done and waits for your \
 review" news))
         (should (string-search one news))
         (should (string-search two news)))
@@ -242,7 +242,7 @@ draft\n\nFirst doc." one)
         (should (string-search "Second doc." diff))
         (should-not (string-search "no commits" diff)))
       (should (string-search
-               "its workflow merges nothing"
+               "Recorded. Research S-1 (S-1) has passed; its workflow merges nothing"
                (rat-kingdom-king-test--ok "verdict" '(story . "S-1")
                                           '(value . "pass"))))
       (rat-kingdom-reaction-run space)
@@ -260,7 +260,7 @@ draft\n\nFirst doc." one)
                                         "refs/heads/rats/S-1"))
       (should-not (file-directory-p worktree))
       (let ((news (car (last (rat-kingdom-king-test--news space)))))
-        (should (string-search "S-1 (Research S-1) is over." news))
+        (should (string-search "Research S-1 (S-1) is over." news))
         (should (string-search (format "%s: One, approved" one) news))
         (should (string-search "Its worktree and branch are removed." news)))
       ;; story_show still lists the docs of the archived story.

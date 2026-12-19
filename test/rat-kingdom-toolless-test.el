@@ -336,13 +336,13 @@ and so did the worker before it; no new worker was started." second)
         ;; The king is told, and status shows it.
         (let ((news (rat-kingdom-king-test--news space)))
           (should (eql (length news) 1))
-          (should (string-search "S-1 (Add a file) has stopped at blocked. \
+          (should (string-search "Add a file (S-1) has stopped at blocked. \
 Reason: The worker " (car news)))
           (should (string-search "started without the rat-kingdom tools"
                                  (car news)))
           (should (string-search "story_move" (car news))))
         (let ((status (rat-kingdom-king-status space)))
-          (should (string-search "- S-1 [demo] blocked (stopped)" status))
+          (should (string-search "- Add a file (S-1) [demo] blocked (stopped)" status))
           (should (string-search
                    (format "reason: The worker %s started without the \
 rat-kingdom tools, and so did the worker before it; no new worker was started."

@@ -316,10 +316,10 @@ Second.")))
     (rat-kingdom-message-test--tell "S-2" "Only one.")
     (let ((status (rat-kingdom-king-test--ok "status")))
       (should (string-match-p
-               "^- S-1 \\[demo\\] ready (waiting for worker Pip-1 (S-1\\.1), \
-working), [^,]+, claude, 2 messages waiting: Task S-1$"
+               "^- Task S-1 (S-1) \\[demo\\] ready (waiting for worker Pip-1 (S-1\\.1), \
+working), [^,]+, claude, 2 messages waiting$"
                status))
-      (should (string-search ", claude, 1 message waiting: Task S-2" status)))
+      (should (string-match-p "^- Task S-2 (S-2) .*claude, 1 message waiting$" status)))
     (let ((show (rat-kingdom-king-test--ok "story_show" '(story . "S-1"))))
       (should (string-search "Messages waiting for its worker: 2
 - from the king: Use tabs.

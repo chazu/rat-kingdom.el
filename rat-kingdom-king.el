@@ -226,6 +226,19 @@ reload only says that `rat-kingdom-king-restart' is needed."
   "Return the agent of the story whose token has PAYLOAD."
   (or (plist-get payload :agent) rat-kingdom-agent-shell-fallback-agent))
 
+(defun rat-kingdom-king--item-name (id title &optional fallback)
+  "Return TITLE followed by ID, or FALLBACK and ID if no title is known.
+If FALLBACK is nil, return ID alone when TITLE is missing."
+  (let ((name (if (and title (not (string-blank-p title))) title fallback)))
+    (if name (format "%s (%s)" name id) id)))
+
+(defun rat-kingdom-king--epic-name (space repo id)
+  "Return the epic ID of REPO in SPACE with its title, if recorded."
+  (let ((record (rat-kingdom-space-rd
+                 space (list 'epic :scope repo :identity id))))
+    (rat-kingdom-king--item-name id (plist-get (plist-get record :payload)
+                                              :title))))
+
 (defvar rat-kingdom-king-story-note-functions nil
   "Functions that add to what `status' and `story_show' say of a story.
 Each is called with the space, the story's live token and a style,
@@ -268,7 +281,8 @@ For a gate that is when it opens or the signal it waits for; for a
       ("child"
        (let ((child (plist-get payload :child)))
          (if-let* ((token (rat-kingdom-story-get space child)))
-             (format "the child story %s, at %s" child
+             (format "the child story %s, at %s"
+                     (rat-kingdom-story--title token)
                      (plist-get (plist-get token :payload) :at))
            (format "the child story %s, which is gone" child))))
       ("run"
@@ -288,8 +302,8 @@ For a gate that is when it opens or the signal it waits for; for a
          (run (and (plist-get payload :run)
                    (rat-kingdom-run-get space (plist-get payload :run))))
          (now (funcall rat-kingdom-space-now-function)))
-    (format "- %s [%s] %s%s, %s, %s%s: %s%s%s"
-            (plist-get story :identity) (plist-get story :scope)
+    (format "- %s [%s] %s%s, %s, %s%s%s%s"
+            (rat-kingdom-story--title story) (plist-get story :scope)
             (plist-get payload :at)
             (pcase (plist-get payload :phase)
               ("wait" (format " (waiting for %s%s)"
@@ -309,11 +323,12 @@ For a gate that is when it opens or the signal it waits for; for a
              (- now (or (plist-get payload :entered) now)))
             (concat (rat-kingdom-king--agent payload)
                     (if-let* ((epic (plist-get payload :epic)))
-                        (format ", epic %s" epic)
+                        (format ", epic %s"
+                                (rat-kingdom-king--epic-name
+                                 space (plist-get story :scope) epic))
                       ""))
             (mapconcat (lambda (note) (concat ", " note))
                        (rat-kingdom-king--story-notes space story 'status) "")
-            (plist-get payload :title)
             (if-let* ((reason (plist-get payload :reason))
                       ((equal (plist-get payload :phase) "parked")))
                 (format "\n    reason: %s" (car (split-string reason "\n")))
@@ -370,16 +385,20 @@ REPOS are the records of the registered repositories."
                 (notes (delq nil
                              (list (and (plist-get payload :parent)
                                         (format "epic %s"
-                                                (plist-get payload :parent)))
+                                                (rat-kingdom-king--epic-name
+                                                 space (plist-get task :scope)
+                                                 (plist-get payload :parent))))
                                    (and (rat-kingdom-task-agent payload)
                                         (format "agent %s"
                                                 (rat-kingdom-task-agent
                                                  payload)))))))
-           (format "- %s [%s] P%s %s: %s%s"
-                   (plist-get task :identity) (plist-get task :scope)
+           (format "- %s [%s] P%s %s%s"
+                   (rat-kingdom-king--item-name
+                    (plist-get task :identity)
+                    (plist-get payload :title) "Untitled task")
+                   (plist-get task :scope)
                    (or (plist-get payload :priority) "?")
                    (or (plist-get payload :type) "task")
-                   (plist-get payload :title)
                    (if notes (format " (%s)" (string-join notes ", ")) ""))))
        tasks "\n"))
      ((cl-some (lambda (repo)
@@ -571,43 +590,36 @@ see `rat-kingdom-king-story-start'."
         (string-join
          (delq nil
                (list
-                (format "%s in %s: %s" id (plist-get story :scope)
-                        (plist-get payload :title))
+                (format "%s in %s" (rat-kingdom-story--title story)
+                        (plist-get story :scope))
                 (and (plist-get payload :description)
                      (format "Description: %s" (plist-get payload :description)))
                 (and (plist-get payload :task)
                      (format "Task: %s%s" (plist-get payload :task)
                              (if-let* ((epic (plist-get payload :epic)))
-                                 (format ", of the epic %s%s" epic
-                                         (if-let* ((record
-                                                    (rat-kingdom-space-rd
-                                                     space
-                                                     (list 'epic
-                                                           :scope
-                                                           (plist-get story :scope)
-                                                           :identity epic))))
-                                             (format " (%s)"
-                                                     (plist-get
-                                                      (plist-get record :payload)
-                                                      :title))
-                                           ""))
+                                 (format ", of the epic %s"
+                                         (rat-kingdom-king--epic-name
+                                          space (plist-get story :scope) epic))
                                "")))
                 (and (plist-get payload :parent)
                      (format "Child story of %s, in its worktree and on \
 its branch"
-                             (plist-get payload :parent)))
+                             (let ((parent (plist-get payload :parent)))
+                               (if-let* ((token (rat-kingdom-story-get
+                                                 space parent)))
+                                   (rat-kingdom-story--title token)
+                                 parent))))
                 (when-let* ((children (plist-get payload :children)))
                   (format "Child stories: %s"
                           (mapconcat
                            (lambda (child)
-                             (format "%s (%s)" child
-                                     (if-let* ((token (rat-kingdom-story-get
-                                                       space child)))
-                                         (format "at %s"
-                                                 (plist-get
-                                                  (plist-get token :payload)
-                                                  :at))
-                                       "over")))
+                             (if-let* ((token (rat-kingdom-story-get
+                                               space child)))
+                                 (format "%s (at %s)"
+                                         (rat-kingdom-story--title token)
+                                         (plist-get (plist-get token :payload)
+                                                    :at))
+                               (format "%s (over)" child)))
                            children ", ")))
                 (format "Agent: %s" (rat-kingdom-king--agent payload))
                 (and (plist-get payload :model)
@@ -758,13 +770,15 @@ see `rat-kingdom-king-story-start'."
                               (concat "refs/heads/" (plist-get payload :branch)))
                              (plist-get payload :branch))
                         (and (not texts)
-                             (error "%s has no commits yet" id))))
+                             (error "%s has no commits yet"
+                                    (rat-kingdom-story--title story)))))
                (from (or (plist-get payload :base)
                          (rat-kingdom-story-target space story)))
                (diff (and tip (rat-kingdom-king-diff-text path from tip))))
     (cond
      ((null texts)
-      (or diff (format "%s has no commits of its own yet." id)))
+      (or diff (format "%s has no commits of its own yet."
+                       (rat-kingdom-story--title story))))
      (diff (concat (string-join texts "\n\n") "\n\n" diff))
      (t (string-join texts "\n\n")))))
 
@@ -1311,7 +1325,8 @@ before anything is started; see above."
                 nil (plist-get options :workflow) nil
                 (plist-get options :agent) nil target
                 (plist-get options :model))))
-         (payload (plist-get (rat-kingdom-story-get space id) :payload))
+         (story (rat-kingdom-story-get space id))
+         (payload (plist-get story :payload))
          (from-labels (delq nil (list (and (plist-get labelled :workflow)
                                            "workflow")
                                       (and (plist-get labelled :agent)
@@ -1319,7 +1334,12 @@ before anything is started; see above."
     (string-join
      (cons (format "Started %s%s with the workflow %s and the agent %s%s. You \
 will be told when it needs you or is merged."
-                   id (if task (format " for the task %s" task) "")
+                   (rat-kingdom-story--title story)
+                   (if task
+                       (format " for the task %s"
+                               (rat-kingdom-king--item-name
+                                task (plist-get found :title) "Untitled task"))
+                     "")
                    (plist-get payload :workflow)
                    (plist-get payload :agent)
                    (concat
@@ -1327,7 +1347,10 @@ will be told when it needs you or is merged."
                         (format " (the %s from the task's labels)"
                                 (string-join from-labels " and "))
                       "")
-                    (if epic (format ", as a story of the epic %s" epic) "")
+                    (if epic
+                        (format ", as a story of the epic %s"
+                                (rat-kingdom-king--epic-name space repo epic))
+                      "")
                     (if target
                         (format "; it is cut from and merges into %s" target)
                       "")))
@@ -1340,14 +1363,15 @@ Return what `verdict' answers.  CHECK, if given, is a scope check,
 called with the story's token first; see above."
   (when check
     (funcall check 'story (car (rat-kingdom-king--find-story space story))))
-  (pcase (rat-kingdom-story-verdict space story value notes actor)
-    ("pass"
-     (if (when-let* ((token (rat-kingdom-story-get space story))
-                     (workflow (rat-kingdom-story--workflow space token)))
-           (not (rat-kingdom-story-merges-p workflow)))
-         (format "Recorded. %s has passed; its workflow merges nothing." story)
-       (format "Recorded. %s will be merged now." story)))
-    (_ (format "Recorded. %s goes back to a worker with your notes." story))))
+  (let ((name (rat-kingdom-story--title (rat-kingdom-story-get space story))))
+    (pcase (rat-kingdom-story-verdict space story value notes actor)
+      ("pass"
+       (if (when-let* ((token (rat-kingdom-story-get space story))
+                       (workflow (rat-kingdom-story--workflow space token)))
+             (not (rat-kingdom-story-merges-p workflow)))
+           (format "Recorded. %s has passed; its workflow merges nothing." name)
+         (format "Recorded. %s will be merged now." name)))
+      (_ (format "Recorded. %s goes back to a worker with your notes." name)))))
 
 (rat-kingdom-king--deftool "status"
     "Show the registered repositories, every story in progress (where \
@@ -1624,8 +1648,8 @@ ever moves the target forward."
 
 (rat-kingdom-king--deftool "story_start"
     "Start a story: one task for one worker in one repository. The worker \
-starts at once in its own worktree. Returns the story's id and any warnings \
-the user should hear."
+starts at once in its own worktree. Returns the story's title and id, and \
+any warnings the user should hear."
     '((:name "repo" :type string :description "The repository's name.")
       (:name "title" :type string :optional t
        :description "What to do, in one line. Required unless task is \
@@ -1686,22 +1710,26 @@ worker (move it to the workflow's first place) or to skip or repeat a step."
        :description "The place to put it at, for example ready.")
       (:name "note" :type string :optional t
        :description "Why. If a worker starts next, it is told this."))
-  (format "%s is now at %s."
-          (arg 'story)
-          (rat-kingdom-story-move space (arg 'story) (arg 'place) (arg 'note)
-                                  rat-kingdom-king-id)))
+  (let ((name (rat-kingdom-story--title
+               (rat-kingdom-story-get space (arg 'story)))))
+    (format "%s is now at %s."
+            name
+            (rat-kingdom-story-move space (arg 'story) (arg 'place) (arg 'note)
+                                    rat-kingdom-king-id))))
 
 (defun rat-kingdom-king-story-signal (space id name actor)
   "Send the signal NAME to the story ID in SPACE, as ACTOR, and say what it did."
   (let* ((open (rat-kingdom-story-signal space id name actor))
-         (payload (plist-get (rat-kingdom-story-get space id) :payload)))
+         (story (rat-kingdom-story-get space id))
+         (title (rat-kingdom-story--title story))
+         (payload (plist-get story :payload)))
     (if open
         (format "Sent %s to %s, which waits at its gate %s for it, so the \
-gate opens." name id (plist-get payload :step))
+gate opens." name title (plist-get payload :step))
       (format "Sent %s to %s, which is not waiting at a gate for %s now \
 (it is at %s%s). The signal is kept until a gate of the story waits for it, \
 or the story ends."
-              name id name (plist-get payload :at)
+              name title name (plist-get payload :at)
               (if (equal (plist-get payload :phase) "wait")
                   (format ", waiting for %s%s" (plist-get payload :awaiting)
                           (if-let* ((signal (plist-get payload :signal)))

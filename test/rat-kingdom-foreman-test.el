@@ -176,7 +176,7 @@ the repository demo" prompt))
       (should (string-search (format "foreman F-T-1 (%s, claude, "
                                      (rat-kingdom-foreman-test--name space))
                              status))
-      (should (string-match-p "Its stories in progress:\n- S-[0-9a-f]+ \
+      (should (string-match-p "Its stories in progress:\n- Base (S-[0-9a-f]+) \
 \\[demo\\] ready" status))
       (should-not (string-search "Repositories:" status)))
     ;; Its query is the king's, read-only and unrestricted.
@@ -242,7 +242,7 @@ working)."
     (let ((story (rat-kingdom-foreman-test--to-review space "T-2")))
       ;; The review is asked of the foreman, not of the king.
       (should (equal (rat-kingdom-foreman-test--news space)
-                     (list (format "%s (Base) passed its check and waits for \
+                     (list (format "Base (%s) passed its check and waits for \
 your review. Read story_diff and story_show for %s, then give a verdict."
                                    story story))))
       (should-not (rat-kingdom-king-test--news space))
@@ -270,7 +270,7 @@ your review. Read story_diff and story_show for %s, then give a verdict."
                                         "story_diff" (cons 'story story))))
       (should (equal (rat-kingdom-foreman-test--ok
                       "verdict" (cons 'story story) '(value . "pass"))
-                     (format "Recorded. %s will be merged now." story)))
+                     (format "Recorded. Base (%s) will be merged now." story)))
       (should (equal (plist-get (plist-get (rat-kingdom-foreman-test--verdict
                                             space story)
                                            :payload)
@@ -285,7 +285,7 @@ your review. Read story_diff and story_show for %s, then give a verdict."
       (rat-kingdom-reaction-run space)
       ;; The merge is the foreman's news too; the king hears nothing.
       (should (cl-some (lambda (text)
-                         (string-search (format "%s (Base) is merged" story)
+                         (string-search (format "Base (%s) is merged" story)
                                         text))
                        (rat-kingdom-foreman-test--news space)))
       (should-not (rat-kingdom-king-test--news space))
@@ -404,8 +404,8 @@ your epic T-1"
       (should-not (rat-kingdom-epic-dispatch-test--story space task)))
     (let ((answer (rat-kingdom-foreman-test--ok "story_start"
                                                 '(task . "T-8"))))
-      (should (string-search "for the task T-8" answer))
-      (should (string-search "as a story of the epic T-1" answer)))
+      (should (string-search "for the task Now (T-8)" answer))
+      (should (string-search "as a story of the epic Plan (T-1)" answer)))
     (let ((story (rat-kingdom-epic-dispatch-test--story space "T-8")))
       (should (equal (rat-kingdom-story-test--get space story :epic) "T-1")))))
 
@@ -514,7 +514,7 @@ be given to you." answer)))
       (should (equal (rat-kingdom-king-test--news space)
                      (list (format "(This was for the foreman F-T-1, which \
 was stopped before it read it.)
-%s (Base) passed its check and waits for your review. Read story_diff and \
+Base (%s) passed its check and waits for your review. Read story_diff and \
 story_show for %s, then give a verdict." first first))))
       ;; The king passes it; the next reviews are the king's, with no note.
       (rat-kingdom-space-retract space '(message))
@@ -529,7 +529,7 @@ story_show for %s, then give a verdict." first first))))
       (rat-kingdom-space-retract space '(message))
       (let ((next (rat-kingdom-foreman-test--to-review space "T-3")))
         (should (equal (rat-kingdom-king-test--news space)
-                       (list (format "%s (Left) passed its check and waits \
+                       (list (format "Left (%s) passed its check and waits \
 for your review. Read story_diff and story_show for %s, then give a verdict."
                                      next next)))))
       (should-not (rat-kingdom-foreman-test--news space))

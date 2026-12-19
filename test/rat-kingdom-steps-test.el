@@ -227,7 +227,7 @@ in lower case.\n"
     (let ((process (gethash "S-1" rat-kingdom-story--checks)))
       (should (process-live-p process))
       ;; status and story_show say what it runs.
-      (should (string-search "S-1 [demo] running (waiting for run: slow; \
+      (should (string-search "Add a file (S-1) [demo] running (waiting for run: slow; \
 running slow (sleep 30))"
                              (rat-kingdom-king-status space)))
       (should (string-search "Run: slow; running slow (sleep 30)"
@@ -497,14 +497,16 @@ the commands are lint, test"))
     (let ((answer (rat-kingdom-steps-test--king
                    "story_signal" '(story . "S-1") '(name . "other"))))
       (should-not (cdr answer))
-      (should (string-search "not waiting at a gate for other" (car answer))))
+      (should (string-search "Sent other to Add a file (S-1), which is not \
+waiting at a gate for other" (car answer))))
     (rat-kingdom-reaction-run space)
     (should (equal (rat-kingdom-story-test--get space "S-1" :awaiting) "gate"))
     ;; The right one opens it, and is taken.
     (let ((answer (rat-kingdom-steps-test--king
                    "story_signal" '(story . "S-1") '(name . "go-ahead"))))
       (should-not (cdr answer))
-      (should (string-search "so the gate opens" (car answer))))
+      (should (string-search "Sent go-ahead to Add a file (S-1), which waits \
+at its gate approval for it, so the gate opens" (car answer))))
     (rat-kingdom-reaction-run space)
     (should (equal (rat-kingdom-story-test--get space "S-1" :awaiting) "worker"))
     (should-not (rat-kingdom-story-test--get space "S-1" :signal))
@@ -532,7 +534,8 @@ the commands are lint, test"))
     (let ((answer (rat-kingdom-steps-test--king
                    "story_signal" '(story . "S-1") '(name . "go-ahead"))))
       (should-not (cdr answer))
-      (should (string-search "not waiting at a gate for go-ahead" (car answer)))
+      (should (string-search "Sent go-ahead to Add a file (S-1), which is not \
+waiting at a gate for go-ahead" (car answer)))
       (should (string-search "kept" (car answer))))
     ;; When it reaches the gate, the gate opens at once.
     (rat-kingdom-story-test--work space "S-1" "feature.txt")

@@ -1,0 +1,914 @@
+diff --git a/rat-kingdom-king.el b/rat-kingdom-king.el
+index 905b3f9021f0cce14a4e34b5d53e15af223276dd..7b605f87011357a1b8b458f49e82153d60759241 100644
+--- a/rat-kingdom-king.el
++++ b/rat-kingdom-king.el
+@@ -226,6 +226,19 @@ reload only says that `rat-kingdom-king-restart' is needed."
+   "Return the agent of the story whose token has PAYLOAD."
+   (or (plist-get payload :agent) rat-kingdom-agent-shell-fallback-agent))
+ 
++(defun rat-kingdom-king--item-name (id title &optional fallback)
++  "Return TITLE followed by ID, or FALLBACK and ID if no title is known.
++If FALLBACK is nil, return ID alone when TITLE is missing."
++  (let ((name (if (and title (not (string-blank-p title))) title fallback)))
++    (if name (format "%s (%s)" name id) id)))
++
++(defun rat-kingdom-king--epic-name (space repo id)
++  "Return the epic ID of REPO in SPACE with its title, if recorded."
++  (let ((record (rat-kingdom-space-rd
++                 space (list 'epic :scope repo :identity id))))
++    (rat-kingdom-king--item-name id (plist-get (plist-get record :payload)
++                                              :title))))
++
+ (defvar rat-kingdom-king-story-note-functions nil
+   "Functions that add to what `status' and `story_show' say of a story.
+ Each is called with the space, the story's live token and a style,
+@@ -268,7 +281,8 @@ For a gate that is when it opens or the signal it waits for; for a
+       ("child"
+        (let ((child (plist-get payload :child)))
+          (if-let* ((token (rat-kingdom-story-get space child)))
+-             (format "the child story %s, at %s" child
++             (format "the child story %s, at %s"
++                     (rat-kingdom-story--title token)
+                      (plist-get (plist-get token :payload) :at))
+            (format "the child story %s, which is gone" child))))
+       ("run"
+@@ -288,8 +302,8 @@ For a gate that is when it opens or the signal it waits for; for a
+          (run (and (plist-get payload :run)
+                    (rat-kingdom-run-get space (plist-get payload :run))))
+          (now (funcall rat-kingdom-space-now-function)))
+-    (format "- %s [%s] %s%s, %s, %s%s: %s%s%s"
+-            (plist-get story :identity) (plist-get story :scope)
++    (format "- %s [%s] %s%s, %s, %s%s%s%s"
++            (rat-kingdom-story--title story) (plist-get story :scope)
+             (plist-get payload :at)
+             (pcase (plist-get payload :phase)
+               ("wait" (format " (waiting for %s%s)"
+@@ -309,11 +323,12 @@ For a gate that is when it opens or the signal it waits for; for a
+              (- now (or (plist-get payload :entered) now)))
+             (concat (rat-kingdom-king--agent payload)
+                     (if-let* ((epic (plist-get payload :epic)))
+-                        (format ", epic %s" epic)
++                        (format ", epic %s"
++                                (rat-kingdom-king--epic-name
++                                 space (plist-get story :scope) epic))
+                       ""))
+             (mapconcat (lambda (note) (concat ", " note))
+                        (rat-kingdom-king--story-notes space story 'status) "")
+-            (plist-get payload :title)
+             (if-let* ((reason (plist-get payload :reason))
+                       ((equal (plist-get payload :phase) "parked")))
+                 (format "\n    reason: %s" (car (split-string reason "\n")))
+@@ -370,16 +385,20 @@ REPOS are the records of the registered repositories."
+                 (notes (delq nil
+                              (list (and (plist-get payload :parent)
+                                         (format "epic %s"
+-                                                (plist-get payload :parent)))
++                                                (rat-kingdom-king--epic-name
++                                                 space (plist-get task :scope)
++                                                 (plist-get payload :parent))))
+                                    (and (rat-kingdom-task-agent payload)
+                                         (format "agent %s"
+                                                 (rat-kingdom-task-agent
+                                                  payload)))))))
+-           (format "- %s [%s] P%s %s: %s%s"
+-                   (plist-get task :identity) (plist-get task :scope)
++           (format "- %s [%s] P%s %s%s"
++                   (rat-kingdom-king--item-name
++                    (plist-get task :identity)
++                    (plist-get payload :title) "Untitled task")
++                   (plist-get task :scope)
+                    (or (plist-get payload :priority) "?")
+                    (or (plist-get payload :type) "task")
+-                   (plist-get payload :title)
+                    (if notes (format " (%s)" (string-join notes ", ")) ""))))
+        tasks "\n"))
+      ((cl-some (lambda (repo)
+@@ -571,43 +590,36 @@ see `rat-kingdom-king-story-start'."
+         (string-join
+          (delq nil
+                (list
+-                (format "%s in %s: %s" id (plist-get story :scope)
+-                        (plist-get payload :title))
++                (format "%s in %s" (rat-kingdom-story--title story)
++                        (plist-get story :scope))
+                 (and (plist-get payload :description)
+                      (format "Description: %s" (plist-get payload :description)))
+                 (and (plist-get payload :task)
+                      (format "Task: %s%s" (plist-get payload :task)
+                              (if-let* ((epic (plist-get payload :epic)))
+-                                 (format ", of the epic %s%s" epic
+-                                         (if-let* ((record
+-                                                    (rat-kingdom-space-rd
+-                                                     space
+-                                                     (list 'epic
+-                                                           :scope
+-                                                           (plist-get story :scope)
+-                                                           :identity epic))))
+-                                             (format " (%s)"
+-                                                     (plist-get
+-                                                      (plist-get record :payload)
+-                                                      :title))
+-                                           ""))
++                                 (format ", of the epic %s"
++                                         (rat-kingdom-king--epic-name
++                                          space (plist-get story :scope) epic))
+                                "")))
+                 (and (plist-get payload :parent)
+                      (format "Child story of %s, in its worktree and on \
+ its branch"
+-                             (plist-get payload :parent)))
++                             (let ((parent (plist-get payload :parent)))
++                               (if-let* ((token (rat-kingdom-story-get
++                                                 space parent)))
++                                   (rat-kingdom-story--title token)
++                                 parent))))
+                 (when-let* ((children (plist-get payload :children)))
+                   (format "Child stories: %s"
+                           (mapconcat
+                            (lambda (child)
+-                             (format "%s (%s)" child
+-                                     (if-let* ((token (rat-kingdom-story-get
+-                                                       space child)))
+-                                         (format "at %s"
+-                                                 (plist-get
+-                                                  (plist-get token :payload)
+-                                                  :at))
+-                                       "over")))
++                             (if-let* ((token (rat-kingdom-story-get
++                                               space child)))
++                                 (format "%s (at %s)"
++                                         (rat-kingdom-story--title token)
++                                         (plist-get (plist-get token :payload)
++                                                    :at))
++                               (format "%s (over)" child)))
+                            children ", ")))
+                 (format "Agent: %s" (rat-kingdom-king--agent payload))
+                 (and (plist-get payload :model)
+@@ -758,13 +770,15 @@ see `rat-kingdom-king-story-start'."
+                               (concat "refs/heads/" (plist-get payload :branch)))
+                              (plist-get payload :branch))
+                         (and (not texts)
+-                             (error "%s has no commits yet" id))))
++                             (error "%s has no commits yet"
++                                    (rat-kingdom-story--title story)))))
+                (from (or (plist-get payload :base)
+                          (rat-kingdom-story-target space story)))
+                (diff (and tip (rat-kingdom-king-diff-text path from tip))))
+     (cond
+      ((null texts)
+-      (or diff (format "%s has no commits of its own yet." id)))
++      (or diff (format "%s has no commits of its own yet."
++                       (rat-kingdom-story--title story))))
+      (diff (concat (string-join texts "\n\n") "\n\n" diff))
+      (t (string-join texts "\n\n")))))
+ 
+@@ -1311,7 +1325,8 @@ before anything is started; see above."
+                 nil (plist-get options :workflow) nil
+                 (plist-get options :agent) nil target
+                 (plist-get options :model))))
+-         (payload (plist-get (rat-kingdom-story-get space id) :payload))
++         (story (rat-kingdom-story-get space id))
++         (payload (plist-get story :payload))
+          (from-labels (delq nil (list (and (plist-get labelled :workflow)
+                                            "workflow")
+                                       (and (plist-get labelled :agent)
+@@ -1319,7 +1334,12 @@ before anything is started; see above."
+     (string-join
+      (cons (format "Started %s%s with the workflow %s and the agent %s%s. You \
+ will be told when it needs you or is merged."
+-                   id (if task (format " for the task %s" task) "")
++                   (rat-kingdom-story--title story)
++                   (if task
++                       (format " for the task %s"
++                               (rat-kingdom-king--item-name
++                                task (plist-get found :title) "Untitled task"))
++                     "")
+                    (plist-get payload :workflow)
+                    (plist-get payload :agent)
+                    (concat
+@@ -1327,7 +1347,10 @@ will be told when it needs you or is merged."
+                         (format " (the %s from the task's labels)"
+                                 (string-join from-labels " and "))
+                       "")
+-                    (if epic (format ", as a story of the epic %s" epic) "")
++                    (if epic
++                        (format ", as a story of the epic %s"
++                                (rat-kingdom-king--epic-name space repo epic))
++                      "")
+                     (if target
+                         (format "; it is cut from and merges into %s" target)
+                       "")))
+@@ -1340,14 +1363,15 @@ Return what `verdict' answers.  CHECK, if given, is a scope check,
+ called with the story's token first; see above."
+   (when check
+     (funcall check 'story (car (rat-kingdom-king--find-story space story))))
+-  (pcase (rat-kingdom-story-verdict space story value notes actor)
+-    ("pass"
+-     (if (when-let* ((token (rat-kingdom-story-get space story))
+-                     (workflow (rat-kingdom-story--workflow space token)))
+-           (not (rat-kingdom-story-merges-p workflow)))
+-         (format "Recorded. %s has passed; its workflow merges nothing." story)
+-       (format "Recorded. %s will be merged now." story)))
+-    (_ (format "Recorded. %s goes back to a worker with your notes." story))))
++  (let ((name (rat-kingdom-story--title (rat-kingdom-story-get space story))))
++    (pcase (rat-kingdom-story-verdict space story value notes actor)
++      ("pass"
++       (if (when-let* ((token (rat-kingdom-story-get space story))
++                       (workflow (rat-kingdom-story--workflow space token)))
++             (not (rat-kingdom-story-merges-p workflow)))
++           (format "Recorded. %s has passed; its workflow merges nothing." name)
++         (format "Recorded. %s will be merged now." name)))
++      (_ (format "Recorded. %s goes back to a worker with your notes." name)))))
+ 
+ (rat-kingdom-king--deftool "status"
+     "Show the registered repositories, every story in progress (where \
+@@ -1624,8 +1648,8 @@ ever moves the target forward."
+ 
+ (rat-kingdom-king--deftool "story_start"
+     "Start a story: one task for one worker in one repository. The worker \
+-starts at once in its own worktree. Returns the story's id and any warnings \
+-the user should hear."
++starts at once in its own worktree. Returns the story's title and id, and \
++any warnings the user should hear."
+     '((:name "repo" :type string :description "The repository's name.")
+       (:name "title" :type string :optional t
+        :description "What to do, in one line. Required unless task is \
+@@ -1686,22 +1710,26 @@ worker (move it to the workflow's first place) or to skip or repeat a step."
+        :description "The place to put it at, for example ready.")
+       (:name "note" :type string :optional t
+        :description "Why. If a worker starts next, it is told this."))
+-  (format "%s is now at %s."
+-          (arg 'story)
+-          (rat-kingdom-story-move space (arg 'story) (arg 'place) (arg 'note)
+-                                  rat-kingdom-king-id)))
++  (let ((name (rat-kingdom-story--title
++               (rat-kingdom-story-get space (arg 'story)))))
++    (format "%s is now at %s."
++            name
++            (rat-kingdom-story-move space (arg 'story) (arg 'place) (arg 'note)
++                                    rat-kingdom-king-id))))
+ 
+ (defun rat-kingdom-king-story-signal (space id name actor)
+   "Send the signal NAME to the story ID in SPACE, as ACTOR, and say what it did."
+   (let* ((open (rat-kingdom-story-signal space id name actor))
+-         (payload (plist-get (rat-kingdom-story-get space id) :payload)))
++         (story (rat-kingdom-story-get space id))
++         (title (rat-kingdom-story--title story))
++         (payload (plist-get story :payload)))
+     (if open
+         (format "Sent %s to %s, which waits at its gate %s for it, so the \
+-gate opens." name id (plist-get payload :step))
++gate opens." name title (plist-get payload :step))
+       (format "Sent %s to %s, which is not waiting at a gate for %s now \
+ (it is at %s%s). The signal is kept until a gate of the story waits for it, \
+ or the story ends."
+-              name id name (plist-get payload :at)
++              name title name (plist-get payload :at)
+               (if (equal (plist-get payload :phase) "wait")
+                   (format ", waiting for %s%s" (plist-get payload :awaiting)
+                           (if-let* ((signal (plist-get payload :signal)))
+diff --git a/rat-kingdom-story.el b/rat-kingdom-story.el
+index 5a4ab08515b935dacc1a51b94be44c86fd708f70..32f71e9cb144913e665394ee8a5067dc23724ec8 100644
+--- a/rat-kingdom-story.el
++++ b/rat-kingdom-story.el
+@@ -411,9 +411,11 @@ branch there first" target repo))
+     target))
+ 
+ (defun rat-kingdom-story--title (story)
+-  "Return the token STORY's id and title as one phrase."
+-  (format "%s (%s)" (plist-get story :identity)
+-          (plist-get (plist-get story :payload) :title)))
++  "Return the token STORY's title followed by its id."
++  (let ((title (plist-get (plist-get story :payload) :title)))
++    (format "%s (%s)" (if (and title (not (string-blank-p title)))
++                         title "Untitled story")
++            (plist-get story :identity))))
+ 
+ (defun rat-kingdom-story--announce (_space event story)
+   "Say in the echo area that EVENT happened to the token STORY."
+@@ -2227,8 +2229,9 @@ sentence saying what is left."
+     (rat-kingdom-task-story-ended space story)
+     (if (plist-get payload :worktree)
+         (format "Cancelled %s. Its worktree %s and branch %s are kept."
+-                id (plist-get payload :worktree) (plist-get payload :branch))
+-      (format "Cancelled %s." id))))
++                (rat-kingdom-story--title story)
++                (plist-get payload :worktree) (plist-get payload :branch))
++      (format "Cancelled %s." (rat-kingdom-story--title story)))))
+ 
+ ;;;; Watching and recovering
+ 
+diff --git a/test/rat-kingdom-child-test.el b/test/rat-kingdom-child-test.el
+index 4a96686f7837de2eca2312425deeb44513a2b297..c74b7c70e241b8acc0f3bba1859349f47036c0d4 100644
+--- a/test/rat-kingdom-child-test.el
++++ b/test/rat-kingdom-child-test.el
+@@ -86,12 +86,12 @@ Its step lint fails to FAIL, by default ready."
+       (should-not (plist-get child :epic))
+       ;; It is listed under its parent, and each names the other.
+       (let ((status (rat-kingdom-child-test--king "status")))
+-        (should (string-match-p "^- S-1 \\[demo\\] linting (waiting for \
+-child: the child story S-1/lint, at formatting)" status))
+-        (should (string-match-p "^- S-1 .*\n  - S-1/lint \\[demo\\]" status)))
+-      (should (string-search "Child stories: S-1/lint (at formatting)"
++        (should (string-match-p "^- Add a file (S-1) \\[demo\\] linting (waiting for \
++child: the child story Add a file (lint) (S-1/lint), at formatting)" status))
++        (should (string-match-p "^- Add a file (S-1) .*\n  - Add a file (lint) (S-1/lint) \\[demo\\]" status)))
++      (should (string-search "Child stories: Add a file (lint) (S-1/lint) (at formatting)"
+                              (rat-kingdom-king--show space "S-1")))
+-      (should (string-search "Child story of S-1"
++      (should (string-search "Child story of Add a file (S-1)"
+                              (rat-kingdom-king--show space "S-1/lint")))
+       ;; Its :run formats the file and commits in the shared worktree.
+       (rat-kingdom-steps-test--settle-run space "S-1/lint")
+@@ -294,7 +294,7 @@ nTO waits at a gate for the signal go."
+       (should (equal (rat-kingdom-story-test--get space deepest :awaiting)
+                      "gate"))
+       (should (string-match-p
+-               "\n        - S-1/next/next/next/next \\[demo\\]"
++               "\n        - Deep (next) (next) (next) (next) (S-1/next/next/next/next) \\[demo\\]"
+                (rat-kingdom-child-test--king "status")))
+       ;; The signal ends the deepest, and each parent in turn.
+       (rat-kingdom-story-signal space deepest "go")
+diff --git a/test/rat-kingdom-consul-test.el b/test/rat-kingdom-consul-test.el
+index 45194765ad1ac41a9b5f57e49f0b975b0b55fd4b..2d8ded914c5c254574056a52d0e66fbe70ef7c5b 100644
+--- a/test/rat-kingdom-consul-test.el
++++ b/test/rat-kingdom-consul-test.el
+@@ -254,12 +254,12 @@ commits, so its worktree and its branch %s are removed."
+       (rat-kingdom-story-test--commit worktree "cache.txt" "lru\n" "Add a cache")
+       (rat-kingdom-story-test--commit worktree "more.txt" "more\n" "Add more")
+       (let* ((answer (rat-kingdom-consul-test--dismiss consul))
+-             (story (and (string-match "the story \\(S-[0-9a-f]\\{4\\}\\)"
++             (story (and (string-match "the story Caching (\\(S-[0-9a-f]\\{4\\}\\))"
+                                        (car answer))
+                          (match-string 1 (car answer)))))
+         (should-not (cdr answer))
+         (should (string-search (format "Its 2 commits on %s became the story \
+-%s (Caching), which starts at checking of the workflow story" branch story)
++Caching (%s), which starts at checking of the workflow story" branch story)
+                                (car answer)))
+         (should-not (rat-kingdom-consul-list space))
+         ;; A normal story, from the consul's work, on its branch.
+@@ -274,7 +274,7 @@ commits, so its worktree and its branch %s are removed."
+         (should (equal (rat-kingdom-story-test--get space story :awaiting)
+                        "review"))
+         (should (cl-some (lambda (text)
+-                           (string-search (format "%s (Caching) passed its \
++                           (string-search (format "Caching (%s) passed its \
+ check and waits for your review" story)
+                                           text))
+                          (rat-kingdom-king-test--news space)))
+diff --git a/test/rat-kingdom-doc-test.el b/test/rat-kingdom-doc-test.el
+index 76011de27ff8c9c788f92a21dddc577f90872171..5cf1a139c7f55196fed0ba26941aab7f949d1266 100644
+--- a/test/rat-kingdom-doc-test.el
++++ b/test/rat-kingdom-doc-test.el
+@@ -222,7 +222,7 @@ STORY is the story that wrote it.  Return its id."
+       (rat-kingdom-reaction-run space)
+       ;; The king is asked to review, and told of the docs.
+       (let ((news (car (last (rat-kingdom-king-test--news space)))))
+-        (should (string-search "S-1 (Research S-1) is done and waits for your \
++        (should (string-search "Research S-1 (S-1) is done and waits for your \
+ review" news))
+         (should (string-search one news))
+         (should (string-search two news)))
+@@ -242,7 +242,7 @@ draft\n\nFirst doc." one)
+         (should (string-search "Second doc." diff))
+         (should-not (string-search "no commits" diff)))
+       (should (string-search
+-               "its workflow merges nothing"
++               "Recorded. Research S-1 (S-1) has passed; its workflow merges nothing"
+                (rat-kingdom-king-test--ok "verdict" '(story . "S-1")
+                                           '(value . "pass"))))
+       (rat-kingdom-reaction-run space)
+@@ -260,7 +260,7 @@ draft\n\nFirst doc." one)
+                                         "refs/heads/rats/S-1"))
+       (should-not (file-directory-p worktree))
+       (let ((news (car (last (rat-kingdom-king-test--news space)))))
+-        (should (string-search "S-1 (Research S-1) is over." news))
++        (should (string-search "Research S-1 (S-1) is over." news))
+         (should (string-search (format "%s: One, approved" one) news))
+         (should (string-search "Its worktree and branch are removed." news)))
+       ;; story_show still lists the docs of the archived story.
+diff --git a/test/rat-kingdom-epic-branch-test.el b/test/rat-kingdom-epic-branch-test.el
+index a29d026e7a15cfbaafe1998bc8c4afe1f2ec57c6..2b82bf88a1bee6d6500d1037fb113c7055a70d95 100644
+--- a/test/rat-kingdom-epic-branch-test.el
++++ b/test/rat-kingdom-epic-branch-test.el
+@@ -143,7 +143,7 @@ of demo")))
+       (let* ((answer (rat-kingdom-king-test--ok
+                       "story_start" '(repo . "demo") '(title . "Add a file")
+                       '(description . "Add it.") '(target . "feature")))
+-             (id (progn (string-match "Started \\(S-[0-9a-f]+\\)" answer)
++             (id (progn (string-match "Started Add a file (\\(S-[0-9a-f]+\\))" answer)
+                         (match-string 1 answer))))
+         (should (string-search "; it is cut from and merges into feature"
+                                answer))
+@@ -583,7 +583,7 @@ rk/integration."))
+     (let* ((answer (rat-kingdom-king-test--ok "story_start" '(repo . "demo")
+                                               '(task . "T-3")))
+            (story (rat-kingdom-epic-dispatch-test--story space "T-3")))
+-      (should (string-search ", as a story of the epic T-1; it is cut from \
++      (should (string-search ", as a story of the epic Plan (T-1); it is cut from \
+ and merges into rk/epic/T-1." answer))
+       (should (equal (rat-kingdom-story-test--get space story :target)
+                      "rk/epic/T-1")))
+diff --git a/test/rat-kingdom-epic-dispatch-test.el b/test/rat-kingdom-epic-dispatch-test.el
+index ae384227a7c7ff2daa5faf2c09308aec3f17a115..ebf55b5596e8940886d66c8ccefdb088388234ed 100644
+--- a/test/rat-kingdom-epic-dispatch-test.el
++++ b/test/rat-kingdom-epic-dispatch-test.el
+@@ -316,7 +316,7 @@ starts until epic_resume. Its stories in progress carry on: %s." a))))
+       ;; One message, which says what waits on it.
+       (let ((news (rat-kingdom-king-test--news space)))
+         (should (eql (length news) 1))
+-        (should (string-prefix-p (format "%s (Base) has stopped at blocked. \
++        (should (string-prefix-p (format "Base (%s) has stopped at blocked. \
+ Reason: The worker %s is blocked: The base is unclear."
+                                          a (rat-kingdom-run-label (concat a ".1")))
+                                  (car news)))
+@@ -346,7 +346,7 @@ blocked: The base is unclear. Waiting on it: T-3"
+     (let ((a (rat-kingdom-epic-dispatch-test--story space "T-2")))
+       (rat-kingdom-king-test--ok "story_cancel" `(story . ,a))
+       (should (equal (rat-kingdom-king-test--news space)
+-                     (list (format "%s (Base) was cancelled.
++                     (list (format "Base (%s) was cancelled.
+ Its task T-2 of the epic T-1 (Plan) is now held: the engine will not start it \
+ again by itself. If it should be done after all, call epic_retry with T-1 and \
+ T-2." a))))
+@@ -549,7 +549,7 @@ them by merged stories. The br epic T-1 is closed."
+     (let* ((answer (rat-kingdom-king-test--ok "story_start" '(repo . "demo")
+                                               '(task . "T-3")))
+            (b (rat-kingdom-epic-dispatch-test--story space "T-3")))
+-      (should (string-search ", as a story of the epic T-1. You" answer))
++      (should (string-search ", as a story of the epic Plan (T-1). You" answer))
+       (should (equal (rat-kingdom-story-test--get space b :epic) "T-1"))
+       ;; Resuming starts only the other.
+       (rat-kingdom-king-test--ok "epic_resume" '(epic . "T-1"))
+@@ -620,9 +620,9 @@ them by merged stories. The br epic T-1 is closed."
+ Available tasks:" b b c)
+                                status))
+         ;; The story's own line names its epic.
+-        (should (string-search (format "- %s [demo] blocked (stopped), " b)
++        (should (string-search (format "- Left (%s) [demo] blocked (stopped), " b)
+                                status))
+-        (should (string-search ", claude, epic T-1: Left" status)))
++        (should (string-search ", claude, epic Plan (T-1)" status)))
+       (let ((show (rat-kingdom-king-test--ok "epic_show" '(epic . "T-1"))))
+         (should (string-prefix-p "Epic T-1 in demo: Plan
+ State: running, started " show))
+@@ -639,11 +639,11 @@ progress | %s at blocked (stopped) | default (claude) | - |" b)
+                                show))
+         (should (string-search "| T-5 | Join | open, waiting | - | default \
+ (claude) | T-3, T-4 |" show)))
+-      (should (string-search "Task: T-3, of the epic T-1 (Plan)"
++      (should (string-search "Task: T-3, of the epic Plan (T-1)"
+                              (rat-kingdom-king-test--ok "story_show"
+                                                         `(story . ,b))))
+       ;; An archived story still says it.
+-      (should (string-search "Task: T-4, of the epic T-1 (Plan)"
++      (should (string-search "Task: T-4, of the epic Plan (T-1)"
+                              (rat-kingdom-king-test--ok "story_show"
+                                                         `(story . ,c)))))
+     (should-not (rat-kingdom-reaction-failures space))))
+diff --git a/test/rat-kingdom-epic-test.el b/test/rat-kingdom-epic-test.el
+index 2ccf6a95d33301de8963b90d4e1a223d0eb86102..f1d450fc708e1002d23fc74071305e89d2806c31 100644
+--- a/test/rat-kingdom-epic-test.el
++++ b/test/rat-kingdom-epic-test.el
+@@ -111,14 +111,14 @@ repository's |"))
+     (should (equal (mapcar (lambda (entry) (plist-get (car entry) :id))
+                            rat-kingdom-story-test--started)
+                    '("king")))
+-    (should (string-search "- T-2 [demo] P1 task: Base (epic T-1)"
++    (should (string-search "- Base (T-2) [demo] P1 task (epic T-1)"
+                            (rat-kingdom-king-test--ok "status")))
+     ;; When a is closed, b and c are ready, and d still waits.
+     (rat-kingdom-task-test--set fake "T-2" "closed")
+     (rat-kingdom-task-project space "demo")
+     (should (equal (sort (rat-kingdom-task-test--available space) #'string<)
+                    '("T-3" "T-4")))
+-    (should (string-search "- T-3 [demo] P? task: Left (epic T-1, agent codex)"
++    (should (string-search "- Left (T-3) [demo] P? task (epic T-1, agent codex)"
+                            (rat-kingdom-king-test--ok "status")))
+     (rat-kingdom-task-test--set fake "T-3" "closed")
+     (rat-kingdom-task-project space "demo")
+@@ -341,7 +341,7 @@ Nothing has been started."))
+     ;; Ready once both are closed, with its epic and agent in status.
+     (rat-kingdom-task-test--set fake "T-1" "closed")
+     (rat-kingdom-task-test--set fake "T-2" "closed")
+-    (should (string-search "- T-4 [demo] P1 feature: Third (epic E-1, agent \
++    (should (string-search "- Third (T-4) [demo] P1 feature (epic E-1, agent \
+ codex)"
+                            (rat-kingdom-king-test--ok "status")))
+     ;; One with nothing to wait for is ready at once.
+@@ -386,11 +386,11 @@ chore")
+                               :labels (rat-kingdom-task-labels "codex" nil)))))
+     (let ((rat-kingdom-default-agent 'claude))
+       (rat-kingdom-king-test--start space)
+-      (should (string-search "- T-3 [demo] P2 task: Labelled (agent codex)"
++      (should (string-search "- Labelled (T-3) [demo] P2 task (agent codex)"
+                              (rat-kingdom-king-test--ok "status")))
+       (let* ((answer (rat-kingdom-king-test--ok "story_start" '(repo . "demo")
+                                                 '(task . "T-3")))
+-             (id (progn (string-match "Started \\(S-[0-9a-f]+\\)" answer)
++             (id (progn (string-match "Started Labelled (\\(S-[0-9a-f]+\\))" answer)
+                         (match-string 1 answer))))
+         (should (string-search "with the workflow story and the agent codex \
+ (the workflow and agent from the task's labels)" answer))
+@@ -403,7 +403,7 @@ chore")
+       (let* ((answer (rat-kingdom-king-test--ok "story_start" '(repo . "demo")
+                                                 '(task . "T-4")
+                                                 '(agent . "claude")))
+-             (id (progn (string-match "Started \\(S-[0-9a-f]+\\)" answer)
++             (id (progn (string-match "Started Also (\\(S-[0-9a-f]+\\))" answer)
+                         (match-string 1 answer))))
+         (should (string-search "and the agent claude. You" answer))
+         (should (equal (rat-kingdom-story-test--get space id :agent) "claude"))
+diff --git a/test/rat-kingdom-foreman-test.el b/test/rat-kingdom-foreman-test.el
+index ff335f225984859e2fd9732e5299e183405ea628..980e52bf90a7c648e4ea74b06efdd46004f5ed5a 100644
+--- a/test/rat-kingdom-foreman-test.el
++++ b/test/rat-kingdom-foreman-test.el
+@@ -176,7 +176,7 @@ the repository demo" prompt))
+       (should (string-search (format "foreman F-T-1 (%s, claude, "
+                                      (rat-kingdom-foreman-test--name space))
+                              status))
+-      (should (string-match-p "Its stories in progress:\n- S-[0-9a-f]+ \
++      (should (string-match-p "Its stories in progress:\n- Base (S-[0-9a-f]+) \
+ \\[demo\\] ready" status))
+       (should-not (string-search "Repositories:" status)))
+     ;; Its query is the king's, read-only and unrestricted.
+@@ -242,7 +242,7 @@ working)."
+     (let ((story (rat-kingdom-foreman-test--to-review space "T-2")))
+       ;; The review is asked of the foreman, not of the king.
+       (should (equal (rat-kingdom-foreman-test--news space)
+-                     (list (format "%s (Base) passed its check and waits for \
++                     (list (format "Base (%s) passed its check and waits for \
+ your review. Read story_diff and story_show for %s, then give a verdict."
+                                    story story))))
+       (should-not (rat-kingdom-king-test--news space))
+@@ -270,7 +270,7 @@ your review. Read story_diff and story_show for %s, then give a verdict."
+                                         "story_diff" (cons 'story story))))
+       (should (equal (rat-kingdom-foreman-test--ok
+                       "verdict" (cons 'story story) '(value . "pass"))
+-                     (format "Recorded. %s will be merged now." story)))
++                     (format "Recorded. Base (%s) will be merged now." story)))
+       (should (equal (plist-get (plist-get (rat-kingdom-foreman-test--verdict
+                                             space story)
+                                            :payload)
+@@ -285,7 +285,7 @@ your review. Read story_diff and story_show for %s, then give a verdict."
+       (rat-kingdom-reaction-run space)
+       ;; The merge is the foreman's news too; the king hears nothing.
+       (should (cl-some (lambda (text)
+-                         (string-search (format "%s (Base) is merged" story)
++                         (string-search (format "Base (%s) is merged" story)
+                                         text))
+                        (rat-kingdom-foreman-test--news space)))
+       (should-not (rat-kingdom-king-test--news space))
+@@ -404,8 +404,8 @@ your epic T-1"
+       (should-not (rat-kingdom-epic-dispatch-test--story space task)))
+     (let ((answer (rat-kingdom-foreman-test--ok "story_start"
+                                                 '(task . "T-8"))))
+-      (should (string-search "for the task T-8" answer))
+-      (should (string-search "as a story of the epic T-1" answer)))
++      (should (string-search "for the task Now (T-8)" answer))
++      (should (string-search "as a story of the epic Plan (T-1)" answer)))
+     (let ((story (rat-kingdom-epic-dispatch-test--story space "T-8")))
+       (should (equal (rat-kingdom-story-test--get space story :epic) "T-1")))))
+ 
+@@ -514,7 +514,7 @@ be given to you." answer)))
+       (should (equal (rat-kingdom-king-test--news space)
+                      (list (format "(This was for the foreman F-T-1, which \
+ was stopped before it read it.)
+-%s (Base) passed its check and waits for your review. Read story_diff and \
++Base (%s) passed its check and waits for your review. Read story_diff and \
+ story_show for %s, then give a verdict." first first))))
+       ;; The king passes it; the next reviews are the king's, with no note.
+       (rat-kingdom-space-retract space '(message))
+@@ -529,7 +529,7 @@ story_show for %s, then give a verdict." first first))))
+       (rat-kingdom-space-retract space '(message))
+       (let ((next (rat-kingdom-foreman-test--to-review space "T-3")))
+         (should (equal (rat-kingdom-king-test--news space)
+-                       (list (format "%s (Left) passed its check and waits \
++                       (list (format "Left (%s) passed its check and waits \
+ for your review. Read story_diff and story_show for %s, then give a verdict."
+                                      next next)))))
+       (should-not (rat-kingdom-foreman-test--news space))
+diff --git a/test/rat-kingdom-king-test.el b/test/rat-kingdom-king-test.el
+index bcc75e80f92a6ceb112f0cdfdfe34f3987ed6a56..26e9838a960b458f5b4d2688d441ffebad6dba1c 100644
+--- a/test/rat-kingdom-king-test.el
++++ b/test/rat-kingdom-king-test.el
+@@ -87,7 +87,8 @@ run codex" (rat-kingdom-king-test--ok "status")))
+                       "story_start" '(repo . "demo") '(title . "Add a file")
+                       '(description . "Call it feature.txt.")
+                       '(agent . "claude")))
+-             (id (progn (string-match "Started \\(S-[0-9a-f]+\\)" answer)
++             (id (progn (should (string-match "Started Add a file (\\(S-[0-9a-f]+\\))"
++                                           answer))
+                         (match-string 1 answer))))
+         (should (string-search "and the agent claude" answer))
+         (rat-kingdom-reaction-run space)
+@@ -96,7 +97,7 @@ run codex" (rat-kingdom-king-test--ok "status")))
+         (should (string-search (format "%s, working), "
+                                        (rat-kingdom-run-label (concat id ".1")))
+                                (rat-kingdom-king-test--ok "status")))
+-        (should (string-match-p ", [0-9]+s, claude: Add a file"
++        (should (string-match-p ", [0-9]+s, claude"
+                                 (rat-kingdom-king-test--ok "status")))
+         (should (string-search "\nAgent: claude\n"
+                                (rat-kingdom-king-test--ok "story_show"
+@@ -105,7 +106,8 @@ run codex" (rat-kingdom-king-test--ok "status")))
+       (let* ((answer (rat-kingdom-king-test--ok
+                       "story_start" '(repo . "demo") '(title . "Another")
+                       '(description . "D")))
+-             (id (progn (string-match "Started \\(S-[0-9a-f]+\\)" answer)
++             (id (progn (should (string-match "Started Another (\\(S-[0-9a-f]+\\))"
++                                           answer))
+                         (match-string 1 answer))))
+         (should (string-search "and the agent codex" answer))
+         (should (string-search "\nAgent: codex\n"
+@@ -139,7 +141,8 @@ codex" (car answer))))
+                     "story_start" '(repo . "demo") '(title . "Add a file")
+                     '(description . "Call it feature.txt.")
+                     '(model . "claude-opus-5-5")))
+-           (id (progn (string-match "Started \\(S-[0-9a-f]+\\)" answer)
++           (id (progn (should (string-match "Started Add a file (\\(S-[0-9a-f]+\\))"
++                                           answer))
+                       (match-string 1 answer))))
+       (rat-kingdom-reaction-run space)
+       (should (equal (plist-get (rat-kingdom-run-get space (concat id ".1"))
+@@ -152,7 +155,8 @@ codex" (car answer))))
+     (let* ((answer (rat-kingdom-king-test--ok
+                     "story_start" '(repo . "demo") '(title . "Another")
+                     '(description . "D")))
+-           (id (progn (string-match "Started \\(S-[0-9a-f]+\\)" answer)
++           (id (progn (should (string-match "Started Another (\\(S-[0-9a-f]+\\))"
++                                           answer))
+                       (match-string 1 answer))))
+       (should-not (string-search "\nModel: "
+                                  (rat-kingdom-king-test--ok "story_show"
+@@ -189,7 +193,8 @@ codex" (car answer))))
+                     "story_start" '(repo . "demo") '(title . "Add a file")
+                     '(description . "Call it feature.txt.")
+                     '(workflow . "story")))
+-           (id (progn (string-match "Started \\(S-[0-9a-f]+\\)" answer)
++           (id (progn (should (string-match "Started Add a file (\\(S-[0-9a-f]+\\))"
++                                           answer))
+                       (match-string 1 answer))))
+       (should id)
+       (should (string-search "Warning: The checkout" answer))
+@@ -202,11 +207,11 @@ codex" (car answer))))
+                     "story_start" '(repo . "demo") '(title . "T"))))
+       (rat-kingdom-reaction-run space)
+       (let ((status (rat-kingdom-king-test--ok "status")))
+-        (should (string-search (format "- %s [demo] ready (waiting for worker \
++        (should (string-search (format "- Add a file (%s) [demo] ready (waiting for worker \
+ %s, working)" id (rat-kingdom-run-label (concat id ".1")))
+                                status))
+         (should (string-search "Add a file" status)))
+-      (should (string-search "no commits of its own yet"
++      (should (string-search (format "Add a file (%s) has no commits of its own yet." id)
+                              (rat-kingdom-king-test--ok "story_diff"
+                                                         `(story . ,id))))
+       (should (cdr (rat-kingdom-king-test--call "verdict" `(story . ,id)
+@@ -219,6 +224,7 @@ codex" (car answer))))
+                        (rat-kingdom-king-test--news space)))
+       (let ((show (rat-kingdom-king-test--ok "story_show" `(story . ,id)))
+             (diff (rat-kingdom-king-test--ok "story_diff" `(story . ,id))))
++        (should (string-prefix-p (format "Add a file (%s) in demo\n" id) show))
+         (should (string-search "waiting for review in step review" show))
+         (should (string-search "Worker's summary: Added the file." show))
+         (should (string-search "Check: pass (the repository has no check"
+@@ -230,7 +236,7 @@ codex" (car answer))))
+       (should (cdr (rat-kingdom-king-test--call "verdict" `(story . ,id)
+                                                 '(value . "fix"))))
+       (should (string-search
+-               "goes back to a worker"
++               (format "Recorded. Add a file (%s) goes back to a worker" id)
+                (rat-kingdom-king-test--ok "verdict" `(story . ,id)
+                                           '(value . "fix")
+                                           '(notes . "Add a newline."))))
+@@ -241,7 +247,7 @@ codex" (car answer))))
+       (rat-kingdom-story-test--work space id "second.txt")
+       (rat-kingdom-story-test--settle space id)
+       (should (string-search
+-               "will be merged"
++               (format "Recorded. Add a file (%s) will be merged" id)
+                (rat-kingdom-king-test--ok "verdict" `(story . ,id)
+                                           '(value . "pass"))))
+       (rat-kingdom-story-test--settle space id)
+@@ -257,6 +263,7 @@ codex" (car answer))))
+                           (rat-kingdom-space-ops space)))
+       ;; A finished story can still be shown and its diff read.
+       (let ((show (rat-kingdom-king-test--ok "story_show" `(story . ,id))))
++        (should (string-prefix-p (format "Add a file (%s) in demo\n" id) show))
+         (should (string-search "(archived)" show))
+         (should (string-search "Merged into rk/integration at" show)))
+       (should (string-search "second.txt"
+@@ -278,7 +285,7 @@ codex" (car answer))))
+     (rat-kingdom-reaction-run space)
+     ;; The king hears that it stopped, and why.
+     (let ((news (car (rat-kingdom-king-test--news space))))
+-      (should (string-search "S-1 (Add a file) has stopped at blocked" news))
++      (should (string-search "Add a file (S-1) has stopped at blocked" news))
+       (should (string-search "Which file?" news)))
+     (let ((status (rat-kingdom-king-test--ok "status")))
+       (should (string-search "blocked (stopped)" status))
+@@ -288,14 +295,14 @@ Which file?"
+     (should (cdr (rat-kingdom-king-test--call "story_move" '(story . "S-1")
+                                               '(place . "nowhere"))))
+     (should (string-search
+-             "S-1 is now at ready"
++             "Add a file (S-1) is now at ready"
+              (rat-kingdom-king-test--ok "story_move" '(story . "S-1")
+                                         '(place . "ready")
+                                         '(note . "feature.txt"))))
+     (rat-kingdom-reaction-run space)
+     (should (string-search "feature.txt"
+                            (rat-kingdom-story-test--prompt "S-1.2")))
+-    (should (string-search "Cancelled S-1"
++    (should (string-search "Cancelled Add a file (S-1). Its worktree"
+                            (rat-kingdom-king-test--ok "story_cancel"
+                                                       '(story . "S-1"))))
+     (should-not (rat-kingdom-story-get space "S-1"))
+@@ -378,8 +385,8 @@ Which file?"
+     (let ((sent (car rat-kingdom-story-test--sent)))
+       (should (equal (car sent) "king"))
+       (should (string-prefix-p "[rat-kingdom] " (cdr sent)))
+-      (should (string-search "S-1 (Add a file) is merged" (cdr sent)))
+-      (should (string-search "S-2 (Another) has stopped at blocked" (cdr sent)))
++      (should (string-search "Add a file (S-1) is merged" (cdr sent)))
++      (should (string-search "Another (S-2) has stopped at blocked" (cdr sent)))
+       (should (string-search "Stuck here." (cdr sent))))
+     (should-not (rat-kingdom-king-test--news space))
+     (should-not rat-kingdom-king--retry)
+@@ -804,18 +811,18 @@ description, or leave it out." text))
+           (append (rat-kingdom-task-test-fake-tasks fake)
+                   (list (list :id "T-0" :title "Zeroth" :status "open"
+                               :priority 3 :type "task")
+-                        (list :id "T-3" :title "Third" :status "open"
++                        (list :id "T-3" :title "Aardvark" :status "open"
+                               :priority 1 :type "bug"))))
+     ;; Status projects the tracker's ready tasks and lists them by
+     ;; priority, then id.
+     (should (string-search "Stories in progress:\n- none\n\nAvailable tasks:
+-- T-1 [demo] P1 task: First
+-- T-3 [demo] P1 bug: Third
+-- T-0 [demo] P3 task: Zeroth"
++- First (T-1) [demo] P1 task
++- Aardvark (T-3) [demo] P1 bug
++- Zeroth (T-0) [demo] P3 task"
+                            (rat-kingdom-king-test--ok "status")))
+     ;; A tracker that fails does not stop status.
+     (setf (rat-kingdom-task-test-fake-fail fake) t)
+-    (should (string-search "- T-0 [demo] P3 task: Zeroth"
++    (should (string-search "- Zeroth (T-0) [demo] P3 task"
+                            (rat-kingdom-king-test--ok "status")))
+     (setf (rat-kingdom-task-test-fake-fail fake) nil)
+     ;; Nothing ready.
+@@ -835,8 +842,8 @@ description, or leave it out." text))
+     (should (rat-kingdom-task-test--available space))
+     (let* ((answer (rat-kingdom-king-test--ok "story_start" '(repo . "demo")
+                                               '(task . "T-1")))
+-           (id (progn (string-match "Started \\(S-[0-9a-f]+\\) for the task \
+-T-1 with the workflow" answer)
++           (id (progn (string-match "Started First (\\(S-[0-9a-f]+\\)) for the task \
++First (T-1) with the workflow" answer)
+                       (match-string 1 answer))))
+       (should id)
+       (should (equal (rat-kingdom-story-test--get space id :task) "T-1"))
+@@ -861,7 +868,7 @@ task T-1" id)
+     (let* ((answer (rat-kingdom-king-test--ok
+                     "story_start" '(repo . "demo") '(task . "T-2")
+                     '(description . "Fix it this way.")))
+-           (id (progn (string-match "Started \\(S-[0-9a-f]+\\)" answer)
++           (id (progn (string-match "Started Second (\\(S-[0-9a-f]+\\))" answer)
+                       (match-string 1 answer))))
+       (should (member '(show "T-2") (rat-kingdom-task-test-fake-calls fake)))
+       (should (equal (rat-kingdom-story-test--get space id :title) "Second"))
+@@ -870,6 +877,50 @@ task T-1" id)
+ task T-2: Second"))
+       (should (equal (rat-kingdom-story-test--get space id :task) "T-2")))))
+ 
++(ert-deftest rat-kingdom-king-test-title-first-with-distinct-task-title ()
++  (rat-kingdom-task-test-with-tracker (space fake)
++    (rat-kingdom-king-test--start space)
++    (let* ((title "Fix login (retry path)")
++           (answer (rat-kingdom-king-test--ok
++                    "story_start" '(repo . "demo") '(task . "T-1")
++                    (cons 'title title)))
++           (story (car (rat-kingdom-story-list space)))
++           (id (plist-get story :identity))
++           (name (format "%s (%s)" title id)))
++      ;; Readable names do not replace IDs in the story or the tracker.
++      (should id)
++      (should (string-prefix-p
++               (format "Started %s for the task First (T-1) with the workflow"
++                       name)
++               answer))
++      (should (equal (rat-kingdom-story-test--get space id :title) title))
++      (should (equal (rat-kingdom-story-test--get space id :task) "T-1"))
++      (should (member (list 'claim "T-1" id)
++                      (rat-kingdom-task-test-fake-calls fake)))
++      (should (string-search (format "- %s [demo]" name)
++                             (rat-kingdom-king-test--ok "status")))
++      ;; The ID, not the display name, remains the tool argument.
++      (should (cdr (rat-kingdom-king-test--call "story_show"
++                                               (cons 'story name))))
++      (should (string-prefix-p
++               (format "%s in demo\n" name)
++               (rat-kingdom-king-test--ok "story_show" (cons 'story id))))
++      (should (string-prefix-p
++               (format "Cancelled %s." name)
++               (rat-kingdom-king-test--ok "story_cancel" (cons 'story id))))
++      (should-not (rat-kingdom-story-get space id))
++      (should (string-prefix-p
++               (format "%s in demo\n" name)
++               (rat-kingdom-king-test--ok "story_show" (cons 'story id)))))))
++
++(ert-deftest rat-kingdom-king-test-title-first-when-titles-are-missing ()
++  (should (equal (rat-kingdom-story--title
++                  '(:identity "S-1" :payload (:title " ")))
++                 "Untitled story (S-1)"))
++  (should (equal (rat-kingdom-king--item-name "T-1" nil "Untitled task")
++                 "Untitled task (T-1)"))
++  (should (equal (rat-kingdom-king--item-name "E-1" nil) "E-1")))
++
+ (ert-deftest rat-kingdom-king-test-story-start-errors-for-tasks ()
+   (rat-kingdom-task-test-with-tracker (space fake)
+     (rat-kingdom-king-test--start space)
+diff --git a/test/rat-kingdom-message-test.el b/test/rat-kingdom-message-test.el
+index 1b66148da7ad39f12dda93019b3b14532431bba1..d6d6d7e9491f379fe12cc9ed80502a108256f6ed 100644
+--- a/test/rat-kingdom-message-test.el
++++ b/test/rat-kingdom-message-test.el
+@@ -316,10 +316,10 @@ Second.")))
+     (rat-kingdom-message-test--tell "S-2" "Only one.")
+     (let ((status (rat-kingdom-king-test--ok "status")))
+       (should (string-match-p
+-               "^- S-1 \\[demo\\] ready (waiting for worker Pip-1 (S-1\\.1), \
+-working), [^,]+, claude, 2 messages waiting: Task S-1$"
++               "^- Task S-1 (S-1) \\[demo\\] ready (waiting for worker Pip-1 (S-1\\.1), \
++working), [^,]+, claude, 2 messages waiting$"
+                status))
+-      (should (string-search ", claude, 1 message waiting: Task S-2" status)))
++      (should (string-match-p "^- Task S-2 (S-2) .*claude, 1 message waiting$" status)))
+     (let ((show (rat-kingdom-king-test--ok "story_show" '(story . "S-1"))))
+       (should (string-search "Messages waiting for its worker: 2
+ - from the king: Use tabs.
+diff --git a/test/rat-kingdom-steps-test.el b/test/rat-kingdom-steps-test.el
+index 236bb9be5f1be335e96f947c889e6552b4f53001..621958b358ce78456dda68aadedc3f98adb608c3 100644
+--- a/test/rat-kingdom-steps-test.el
++++ b/test/rat-kingdom-steps-test.el
+@@ -227,7 +227,7 @@ in lower case.\n"
+     (let ((process (gethash "S-1" rat-kingdom-story--checks)))
+       (should (process-live-p process))
+       ;; status and story_show say what it runs.
+-      (should (string-search "S-1 [demo] running (waiting for run: slow; \
++      (should (string-search "Add a file (S-1) [demo] running (waiting for run: slow; \
+ running slow (sleep 30))"
+                              (rat-kingdom-king-status space)))
+       (should (string-search "Run: slow; running slow (sleep 30)"
+@@ -497,14 +497,16 @@ the commands are lint, test"))
+     (let ((answer (rat-kingdom-steps-test--king
+                    "story_signal" '(story . "S-1") '(name . "other"))))
+       (should-not (cdr answer))
+-      (should (string-search "not waiting at a gate for other" (car answer))))
++      (should (string-search "Sent other to Add a file (S-1), which is not \
++waiting at a gate for other" (car answer))))
+     (rat-kingdom-reaction-run space)
+     (should (equal (rat-kingdom-story-test--get space "S-1" :awaiting) "gate"))
+     ;; The right one opens it, and is taken.
+     (let ((answer (rat-kingdom-steps-test--king
+                    "story_signal" '(story . "S-1") '(name . "go-ahead"))))
+       (should-not (cdr answer))
+-      (should (string-search "so the gate opens" (car answer))))
++      (should (string-search "Sent go-ahead to Add a file (S-1), which waits \
++at its gate approval for it, so the gate opens" (car answer))))
+     (rat-kingdom-reaction-run space)
+     (should (equal (rat-kingdom-story-test--get space "S-1" :awaiting) "worker"))
+     (should-not (rat-kingdom-story-test--get space "S-1" :signal))
+@@ -532,7 +534,8 @@ the commands are lint, test"))
+     (let ((answer (rat-kingdom-steps-test--king
+                    "story_signal" '(story . "S-1") '(name . "go-ahead"))))
+       (should-not (cdr answer))
+-      (should (string-search "not waiting at a gate for go-ahead" (car answer)))
++      (should (string-search "Sent go-ahead to Add a file (S-1), which is not \
++waiting at a gate for go-ahead" (car answer)))
+       (should (string-search "kept" (car answer))))
+     ;; When it reaches the gate, the gate opens at once.
+     (rat-kingdom-story-test--work space "S-1" "feature.txt")
+diff --git a/test/rat-kingdom-toolless-test.el b/test/rat-kingdom-toolless-test.el
+index 7d595cd0564659b2c2b178f7f2e2bbeebcc38edb..9bfa6a2548a713b702c9153995f6a383500672ae 100644
+--- a/test/rat-kingdom-toolless-test.el
++++ b/test/rat-kingdom-toolless-test.el
+@@ -336,13 +336,13 @@ and so did the worker before it; no new worker was started." second)
+         ;; The king is told, and status shows it.
+         (let ((news (rat-kingdom-king-test--news space)))
+           (should (eql (length news) 1))
+-          (should (string-search "S-1 (Add a file) has stopped at blocked. \
++          (should (string-search "Add a file (S-1) has stopped at blocked. \
+ Reason: The worker " (car news)))
+           (should (string-search "started without the rat-kingdom tools"
+                                  (car news)))
+           (should (string-search "story_move" (car news))))
+         (let ((status (rat-kingdom-king-status space)))
+-          (should (string-search "- S-1 [demo] blocked (stopped)" status))
++          (should (string-search "- Add a file (S-1) [demo] blocked (stopped)" status))
+           (should (string-search
+                    (format "reason: The worker %s started without the \
+ rat-kingdom tools, and so did the worker before it; no new worker was started."

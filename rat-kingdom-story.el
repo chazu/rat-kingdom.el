@@ -411,9 +411,11 @@ branch there first" target repo))
     target))
 
 (defun rat-kingdom-story--title (story)
-  "Return the token STORY's id and title as one phrase."
-  (format "%s (%s)" (plist-get story :identity)
-          (plist-get (plist-get story :payload) :title)))
+  "Return the token STORY's title followed by its id."
+  (let ((title (plist-get (plist-get story :payload) :title)))
+    (format "%s (%s)" (if (and title (not (string-blank-p title)))
+                         title "Untitled story")
+            (plist-get story :identity))))
 
 (defun rat-kingdom-story--announce (_space event story)
   "Say in the echo area that EVENT happened to the token STORY."
@@ -2227,8 +2229,9 @@ sentence saying what is left."
     (rat-kingdom-task-story-ended space story)
     (if (plist-get payload :worktree)
         (format "Cancelled %s. Its worktree %s and branch %s are kept."
-                id (plist-get payload :worktree) (plist-get payload :branch))
-      (format "Cancelled %s." id))))
+                (rat-kingdom-story--title story)
+                (plist-get payload :worktree) (plist-get payload :branch))
+      (format "Cancelled %s." (rat-kingdom-story--title story)))))
 
 ;;;; Watching and recovering
 

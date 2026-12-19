@@ -254,12 +254,12 @@ commits, so its worktree and its branch %s are removed."
       (rat-kingdom-story-test--commit worktree "cache.txt" "lru\n" "Add a cache")
       (rat-kingdom-story-test--commit worktree "more.txt" "more\n" "Add more")
       (let* ((answer (rat-kingdom-consul-test--dismiss consul))
-             (story (and (string-match "the story \\(S-[0-9a-f]\\{4\\}\\)"
+             (story (and (string-match "the story Caching (\\(S-[0-9a-f]\\{4\\}\\))"
                                        (car answer))
                          (match-string 1 (car answer)))))
         (should-not (cdr answer))
         (should (string-search (format "Its 2 commits on %s became the story \
-%s (Caching), which starts at checking of the workflow story" branch story)
+Caching (%s), which starts at checking of the workflow story" branch story)
                                (car answer)))
         (should-not (rat-kingdom-consul-list space))
         ;; A normal story, from the consul's work, on its branch.
@@ -274,7 +274,7 @@ commits, so its worktree and its branch %s are removed."
         (should (equal (rat-kingdom-story-test--get space story :awaiting)
                        "review"))
         (should (cl-some (lambda (text)
-                           (string-search (format "%s (Caching) passed its \
+                           (string-search (format "Caching (%s) passed its \
 check and waits for your review" story)
                                           text))
                          (rat-kingdom-king-test--news space)))

@@ -86,12 +86,12 @@ Its step lint fails to FAIL, by default ready."
       (should-not (plist-get child :epic))
       ;; It is listed under its parent, and each names the other.
       (let ((status (rat-kingdom-child-test--king "status")))
-        (should (string-match-p "^- S-1 \\[demo\\] linting (waiting for \
-child: the child story S-1/lint, at formatting)" status))
-        (should (string-match-p "^- S-1 .*\n  - S-1/lint \\[demo\\]" status)))
-      (should (string-search "Child stories: S-1/lint (at formatting)"
+        (should (string-match-p "^- Add a file (S-1) \\[demo\\] linting (waiting for \
+child: the child story Add a file (lint) (S-1/lint), at formatting)" status))
+        (should (string-match-p "^- Add a file (S-1) .*\n  - Add a file (lint) (S-1/lint) \\[demo\\]" status)))
+      (should (string-search "Child stories: Add a file (lint) (S-1/lint) (at formatting)"
                              (rat-kingdom-king--show space "S-1")))
-      (should (string-search "Child story of S-1"
+      (should (string-search "Child story of Add a file (S-1)"
                              (rat-kingdom-king--show space "S-1/lint")))
       ;; Its :run formats the file and commits in the shared worktree.
       (rat-kingdom-steps-test--settle-run space "S-1/lint")
@@ -294,7 +294,7 @@ nTO waits at a gate for the signal go."
       (should (equal (rat-kingdom-story-test--get space deepest :awaiting)
                      "gate"))
       (should (string-match-p
-               "\n        - S-1/next/next/next/next \\[demo\\]"
+               "\n        - Deep (next) (next) (next) (next) (S-1/next/next/next/next) \\[demo\\]"
                (rat-kingdom-child-test--king "status")))
       ;; The signal ends the deepest, and each parent in turn.
       (rat-kingdom-story-signal space deepest "go")
