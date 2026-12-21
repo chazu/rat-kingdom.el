@@ -11,8 +11,10 @@
 
 ;; The backend that runs each agent as an agent-shell buffer, which
 ;; speaks the Agent Client Protocol to Claude Code or to Codex.  Every
-;; use of agent-shell is in this file, because two of the things used,
-;; `agent-shell--start' and `agent-shell--state', are internal to it.
+;; use of an agent-shell or shell-maker internal, such as
+;; `agent-shell--start' and `agent-shell--state', is in this file.
+;; Other files, such as the agent view's store, use agent-shell's public
+;; functions and the helpers here.
 ;;
 ;; agent-shell is not a dependency of the package.  It is loaded when the
 ;; first agent is started, and that fails with a clear error without it.
@@ -80,6 +82,8 @@
 (declare-function agent-shell--start "agent-shell")
 (declare-function agent-shell-insert "agent-shell")
 (declare-function agent-shell-subscribe-to "agent-shell")
+(declare-function agent-shell--resolve-session-mode-name "agent-shell")
+(declare-function agent-shell--send-permission-response "agent-shell")
 (declare-function shell-maker-busy "shell-maker")
 (declare-function agent-shell-anthropic-make-claude-code-config
                   "agent-shell-anthropic")
@@ -680,13 +684,22 @@ RUN has `:resume', take that session up again, with the same agent."
     (not (string-blank-p
           (buffer-substring-no-properties mark (point-max))))))
 
+(defun rat-kingdom-agent-shell-in-turn-p (buffer)
+  "Return non-nil if shell-maker reports the shell in BUFFER as busy.
+That is while the agent is in a turn.  A buffer that is gone is not
+in a turn."
+  (and (buffer-live-p buffer)
+       (fboundp 'shell-maker-busy)
+       (with-current-buffer buffer
+         (ignore-errors (shell-maker-busy)))))
+
 (defun rat-kingdom-agent-shell-busy-p (buffer)
   "Return non-nil if the agent in BUFFER is in a turn or has input not sent.
 Input not sent is text the user has typed in BUFFER.  A buffer that is
 gone is not busy."
   (and (buffer-live-p buffer)
-       (with-current-buffer buffer
-         (or (ignore-errors (shell-maker-busy))
+       (or (rat-kingdom-agent-shell-in-turn-p buffer)
+           (with-current-buffer buffer
              (rat-kingdom-agent-shell--input-pending-p)))))
 
 (defun rat-kingdom-agent-shell-send (buffer text)
@@ -702,6 +715,40 @@ typed something there that is not yet sent."
           (agent-shell-insert :text text :submit t :no-focus t
                               :shell-buffer buffer))
         t))))
+
+;;;; Reading and answering a shell
+;;
+;; For code that watches agent-shell buffers it did not start, such as
+;; the agent view's store (rat-kingdom-agent-view-store.el).
+
+(defun rat-kingdom-agent-shell-state (buffer)
+  "Return the agent-shell state alist of BUFFER, or nil.
+nil when BUFFER is dead or is not an agent-shell buffer."
+  (and (buffer-live-p buffer)
+       (local-variable-p 'agent-shell--state buffer)
+       (buffer-local-value 'agent-shell--state buffer)))
+
+(defun rat-kingdom-agent-shell-session-mode-name (mode-id modes)
+  "Return the display name of session mode MODE-ID among MODES, or nil.
+MODES is the `:modes' list of a shell's session.  nil when
+agent-shell cannot resolve the name."
+  (and (fboundp 'agent-shell--resolve-session-mode-name)
+       (ignore-errors
+         (agent-shell--resolve-session-mode-name mode-id modes))))
+
+(defun rat-kingdom-agent-shell-send-permission-response
+    (buffer request-id tool-call-id option-id)
+  "Answer the permission request of the shell in BUFFER with OPTION-ID.
+REQUEST-ID is the request's ACP id and TOOL-CALL-ID the tool call it
+asks about.  The answer goes through BUFFER's own client and state."
+  (let ((state (rat-kingdom-agent-shell-state buffer)))
+    (with-current-buffer buffer
+      (agent-shell--send-permission-response
+       :client (map-elt state :client)
+       :request-id request-id
+       :option-id option-id
+       :state state
+       :tool-call-id tool-call-id))))
 
 ;;;; The session's transcript
 
