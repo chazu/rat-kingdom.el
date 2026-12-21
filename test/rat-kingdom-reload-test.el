@@ -39,7 +39,7 @@
      ,@body))
 
 (defconst rat-kingdom-reload-test--not-listed
-  '("rat-kingdom-agent-view-store")
+  '("rat-kingdom-agent-view-store" "rat-kingdom-agent-view")
   "Source files that `rat-kingdom--files' leaves out on purpose.
 rat-kingdom.el does not load them yet, so a reload must not either.")
 
