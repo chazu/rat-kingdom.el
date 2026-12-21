@@ -393,6 +393,62 @@ The cards update from agent-shell's own events, so a card changes when its
 agent does. Nothing polls. A timer draws the view again once a second, only
 to keep the clocks running.
 
+#### Order
+
+`rat-kingdom-agent-view-order` sets the order of the cards:
+
+| Value       | Order                                                     |
+|-------------|-----------------------------------------------------------|
+| `stable`    | creation order, so a card never moves (the default)       |
+| `attention` | sessions that wait on you first, then working sessions    |
+| `role`      | the king, consuls, then each repository's foremen and workers, then other sessions |
+
+Under `role`, the repositories come in alphabetical order, and a
+repository's foremen come before its workers and researchers. Cards in one
+group keep creation order. The view reads each role from
+`rat-kingdom-buffer-run`.
+
+```elisp
+(setopt rat-kingdom-agent-view-order 'role)
+```
+
+#### Render time
+
+rk's MCP endpoint runs on the one Emacs thread, so a slow redraw delays
+every agent. The view redraws all its cards each second while a clock
+runs. These are the times of one redraw on Emacs 32.0.50 on an Apple M3,
+the average of 50, in milliseconds. Every session works on a tool call, so
+every clock runs. A "plain" session is one that rat-kingdom does not run. An
+"rk" session is a run, and the view reads its run from the space.
+
+| Cards | Kind  | Compact, compiled | Full, compiled | Compact, interpreted | Full, interpreted |
+|------:|-------|------------------:|---------------:|---------------------:|------------------:|
+| 1     | plain | 0.09              | 0.15           | 0.19                 | 0.25              |
+| 1     | rk    | 0.11              | 0.17           | 0.21                 | 0.27              |
+| 10    | plain | 0.65              | 0.84           | 1.93                 | 2.13              |
+| 10    | rk    | 0.83              | 1.04           | 2.23                 | 2.50              |
+| 30    | plain | 1.87              | 3.11           | 5.57                 | 6.22              |
+| 30    | rk    | 2.92              | 3.54           | 6.72                 | 7.46              |
+
+With 30 run cards, a burst of 100 changes to a run in the space costs the
+listener 0.03 ms in all (0.06 ms interpreted). The listener checks a change
+only until it has a redraw waiting, and that check takes 0.004 ms with 30
+cards (0.02 ms interpreted). The 100 updates took 12.9 ms with the view
+open and 12.2 ms without it. The burst caused two or three redraws, because
+the view draws for changes to runs at most every
+`rat-kingdom-agent-view-run-interval` seconds.
+
+A redraw of 30 cards takes far less than 20 ms, so the clock timer is not
+throttled. To measure again:
+
+```sh
+RAT_KINGDOM_BENCH=1 eldev --loading=byte-compiled test rat-kingdom-agent-view-bench
+```
+
+Leave out `--loading=byte-compiled` to time the interpreted code. The
+benchmark is in `test/rat-kingdom-agent-view-bench.el`. `eldev test` skips
+it when `RAT_KINGDOM_BENCH` is not set.
+
 The view is in `rat-kingdom-agent-view.el`, and the store of sessions that
 it draws from is in `rat-kingdom-agent-view-store.el`. Loading rat-kingdom
 does not load them. `rat-kingdom-agent-view`, `rat-kingdom-agent-view-new`

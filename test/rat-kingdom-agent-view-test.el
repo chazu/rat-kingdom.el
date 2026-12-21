@@ -541,6 +541,112 @@ works in /nowhere/myproj and is no run until BODY marks it."
     (should-not (rat-kingdom-agent-view--run-change-p
                  'out '(:category fact :identity "x")))))
 
+;;;; Order
+
+(defun rat-kingdom-agent-view-test--add-shell (created &optional id title)
+  "Track a new fake shell made at CREATED, a number, and return its buffer.
+The shell works in /nowhere/myproj.  ID, when non-nil, marks it as
+the buffer of that run.  TITLE, when non-nil, is its session's title.
+Kill the buffer with `rat-kingdom-agent-view-test--kill-shells'."
+  (let ((buffer (generate-new-buffer " *fake-shell-more*")))
+    (with-current-buffer buffer
+      (setq-local agent-shell--state (rat-kingdom-agent-view-test--state))
+      (make-pipe-process :name "fake-shell-more" :buffer buffer :noquery t))
+    (let ((session (rat-kingdom-agent-view--sync
+                    (rat-kingdom-agent-view-session--create
+                     :buffer buffer :created (cons created 0)))))
+      (setf (rat-kingdom-agent-view-session-cwd session) "/nowhere/myproj")
+      (when title
+        (setf (rat-kingdom-agent-view-session-title session) title))
+      (puthash buffer session rat-kingdom-agent-view--sessions))
+    (when id
+      (rat-kingdom-agent-view-test--mark buffer id))
+    buffer))
+
+(defun rat-kingdom-agent-view-test--kill-shells (buffers)
+  "Kill the fake shell BUFFERS."
+  (let ((kill-buffer-query-functions nil))
+    (mapc #'kill-buffer buffers)))
+
+(defun rat-kingdom-agent-view-test--in-order-p (text regexps)
+  "Return non-nil when each of REGEXPS matches in TEXT after the one before."
+  (let ((pos 0))
+    (seq-every-p (lambda (regexp)
+                   (when-let* ((found (string-match regexp text pos)))
+                     (setq pos (match-end 0))))
+                 regexps)))
+
+(ert-deftest rat-kingdom-agent-view-test-order-default-stable ()
+  (should (eq (default-value 'rat-kingdom-agent-view-order) 'stable)))
+
+(ert-deftest rat-kingdom-agent-view-test-order-role ()
+  ;; The king, then consuls, then the foremen and workers of each
+  ;; repository, then the sessions that rat-kingdom does not run.
+  (rat-kingdom-agent-view-test--with-runs (space shell)
+    (setf (rat-kingdom-agent-view-session-title
+           (rat-kingdom-agent-view-test--session shell))
+          "Plain one")
+    (rat-kingdom-run-create space :id "S-a1fa.1" :repo "alpha" :story "S-a1fa"
+                            :role 'rat :worktree "/tmp/")
+    (let ((shells (list (rat-kingdom-agent-view-test--add-shell 1 "C-5c1e")
+                        (rat-kingdom-agent-view-test--add-shell 2 "S-3a9c.1")
+                        (rat-kingdom-agent-view-test--add-shell 3 "S-a1fa.1")
+                        (rat-kingdom-agent-view-test--add-shell 4 "king")
+                        (rat-kingdom-agent-view-test--add-shell
+                         5 nil "Plain two")
+                        (rat-kingdom-agent-view-test--add-shell 6 "F-T-1")
+                        (rat-kingdom-agent-view-test--add-shell
+                         7 "S-4b0d.1"))))
+      (unwind-protect
+          (let ((rat-kingdom-agent-view-compact t)
+                (by-role '("King" "Consul Scamper" "S-a1fa"
+                           "Foreman Whiskers" "S-3a9c · Pip" "S-4b0d · Nibbles"
+                           "Plain one" "Plain two"))
+                (by-creation '("Plain one" "Consul Scamper" "S-3a9c · Pip"
+                               "S-a1fa" "King" "Plain two" "Foreman Whiskers"
+                               "S-4b0d · Nibbles")))
+            (let ((rat-kingdom-agent-view-order 'role))
+              (should (rat-kingdom-agent-view-test--in-order-p
+                       (rat-kingdom-agent-view-test--render-text) by-role))
+              ;; A full card is in the same order.
+              (let ((rat-kingdom-agent-view-compact nil))
+                (should (rat-kingdom-agent-view-test--in-order-p
+                         (rat-kingdom-agent-view-test--render-text) by-role))))
+            (let ((rat-kingdom-agent-view-order 'stable))
+              (should (rat-kingdom-agent-view-test--in-order-p
+                       (rat-kingdom-agent-view-test--render-text)
+                       by-creation))))
+        (rat-kingdom-agent-view-test--kill-shells shells)))))
+
+(ert-deftest rat-kingdom-agent-view-test-order-role-without-runs ()
+  ;; With no runs, or with no rat-kingdom, the role order is creation order.
+  (rat-kingdom-agent-view-test--with-shell
+      (shell (rat-kingdom-agent-view-test--state))
+    (setf (rat-kingdom-agent-view-session-title
+           (rat-kingdom-agent-view-test--session shell))
+          "First")
+    (let ((shells (list (rat-kingdom-agent-view-test--add-shell 2 nil "Third")
+                        (rat-kingdom-agent-view-test--add-shell 1 nil "Second")))
+          (rat-kingdom-agent-view-order 'role)
+          (rat-kingdom-agent-view-compact t))
+      (unwind-protect
+          (progn
+            (should (rat-kingdom-agent-view-test--in-order-p
+                     (rat-kingdom-agent-view-test--render-text)
+                     '("First" "Second" "Third")))
+            (cl-letf (((symbol-function 'rat-kingdom-buffer-run) nil))
+              (should (rat-kingdom-agent-view-test--in-order-p
+                       (rat-kingdom-agent-view-test--render-text)
+                       '("First" "Second" "Third")))))
+        (rat-kingdom-agent-view-test--kill-shells shells)))))
+
+(ert-deftest rat-kingdom-agent-view-test-role-key ()
+  (should (rat-kingdom-agent-view--role-key< '(0 "" 0) '(1 "" 0)))
+  (should (rat-kingdom-agent-view--role-key< '(2 "alpha" 1) '(2 "demo" 0)))
+  (should (rat-kingdom-agent-view--role-key< '(2 "demo" 0) '(2 "demo" 1)))
+  (should-not (rat-kingdom-agent-view--role-key< '(2 "demo" 1) '(2 "demo" 1)))
+  (should-not (rat-kingdom-agent-view--role-key< '(3 "" 0) '(2 "zeta" 1))))
+
 (defun rat-kingdom-agent-view-test--wait-for (regexp)
   "Run timers until the current buffer's text matches REGEXP, for 2s at most.
 Return non-nil if it matched."
