@@ -1954,11 +1954,15 @@ backlog of stale ticks from firing all at once.
   and polls nothing. rat-kingdom.el does not load the view, so loading
   rat-kingdom does not load it: `rat-kingdom-agent-view`,
   `rat-kingdom-agent-view-new` and `rat-kingdom-agent-view-tracking-mode`
-  are autoloaded. Not built: the cards gain the story, its place and the
-  run state, and new sections list stuck tokens, review requests and
-  blocked runs, each with its actions as buttons. The view's statuses are
-  a session's: its `blocked` is a pending permission request, not a run
-  that called `block`.
+  are autoloaded. The card of a run names the run in its title, shows its
+  repository as the project, and shows the step of its story and its run
+  state when that says more than the status pill. The view reads these
+  from `rat-kingdom-buffer-run` as it draws, and draws again, throttled,
+  on `rat-kingdom-space-change-functions`; the store holds only process
+  facts. The view's statuses are a session's: a pending permission request
+  is `waiting`, so `blocked` is only a run that called `block`. Not built:
+  new sections list stuck tokens, review requests and blocked runs, each
+  with its actions as buttons.
 - **Review**: magit for the diff, a2ui for a verdict form.
 - **Docs**: a new draft opens in the main pane.
 - **Commands**: a transient menu for start, tell, move, integrate,

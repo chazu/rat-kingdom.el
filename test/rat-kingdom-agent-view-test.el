@@ -9,6 +9,9 @@
 ;; They run without agent-shell.  A fake shell is a buffer with a
 ;; buffer-local `agent-shell--state' alist and a live pipe process; the
 ;; helpers that make one are in rat-kingdom-agent-view-store-test.el.
+;; A fake run buffer is a fake shell marked with a run's id, as the
+;; agent-shell backend marks its buffers, and the runs are recorded in
+;; the space of the fixture of rat-kingdom-story-test.el.
 
 ;;; Code:
 
@@ -18,10 +21,12 @@
 (require 'vui)
 (require 'rat-kingdom-agent-view)
 (require 'rat-kingdom-agent-view-store-test)
+(require 'rat-kingdom)
+(require 'rat-kingdom-story-test)
+(require 'rat-kingdom-buffer-run-test)
 
 (defvar agent-shell--state)
 (defvar agent-shell-cwd-function)
-(defvar rat-kingdom-directory)
 
 (vui-defcomponent rat-kingdom-agent-view-test--greeting (name)
   "A component that greets NAME."
@@ -370,15 +375,13 @@ KIND, when non-nil, is the tool call's kind."
 ;;;; Project names
 
 (ert-deftest rat-kingdom-agent-view-test-project-name-worktree ()
+  ;; A directory is not read as a rat-kingdom worktree: a run's card
+  ;; takes its repository from the run.
   (let ((rat-kingdom-agent-view--project-names
          (make-hash-table :test #'equal)))
     (should (equal (rat-kingdom-agent-view-project-name
-                    "/x/rat-kingdom/worktrees/myrepo/S-1/sub")
-                   "myrepo"))
-    (let ((rat-kingdom-directory "/srv/rk/"))
-      (should (equal (rat-kingdom-agent-view-project-name
-                      "/srv/rk/worktrees/other/S-2")
-                     "other")))))
+                    "/nowhere/rat-kingdom/worktrees/myrepo/S-1")
+                   "S-1"))))
 
 (ert-deftest rat-kingdom-agent-view-test-project-name-git ()
   (skip-unless (executable-find "git"))
@@ -410,6 +413,163 @@ KIND, when non-nil, is the tool call's kind."
                    "plain"))
     (should (equal (rat-kingdom-agent-view-project-name "/nowhere/plain")
                    "plain"))))
+
+;;;; Runs
+
+(defmacro rat-kingdom-agent-view-test--with-runs (vars &rest body)
+  "Run BODY with VARS (SPACE SHELL) bound to a space and a tracked fake shell.
+The space has the runs of `rat-kingdom-buffer-run-test--runs'.  SHELL
+works in /nowhere/myproj and is no run until BODY marks it."
+  (declare (indent 1))
+  `(rat-kingdom-story-test-with-repo (,(car vars) _path)
+     (rat-kingdom-buffer-run-test--runs ,(car vars))
+     (rat-kingdom-agent-view-test--with-shell
+         (,(cadr vars) (rat-kingdom-agent-view-test--state))
+       (setf (rat-kingdom-agent-view-session-cwd
+              (rat-kingdom-agent-view-test--session ,(cadr vars)))
+             "/nowhere/myproj")
+       ,@body)))
+
+(defun rat-kingdom-agent-view-test--mark (shell id)
+  "Mark SHELL as the buffer of the run ID."
+  (with-current-buffer shell
+    (setq-local rat-kingdom-run-buffer-id id)))
+
+(defun rat-kingdom-agent-view-test--line ()
+  "Render the dashboard with compact cards and return its first line."
+  (let ((rat-kingdom-agent-view-compact t))
+    (car (split-string (rat-kingdom-agent-view-test--render-text) "\n"))))
+
+(ert-deftest rat-kingdom-agent-view-test-run-cards ()
+  ;; Each role's card names the run, shows its repository, and its
+  ;; state when the status pill does not say it.
+  (rat-kingdom-agent-view-test--with-runs (space shell)
+    (rat-kingdom-agent-view-test--mark shell "king")
+    (rat-kingdom-run-update space "king" :state "working")
+    (should (string-match-p "\\`  . READY +myproj  King +\\'"
+                            (rat-kingdom-agent-view-test--line)))
+    (rat-kingdom-agent-view-test--mark shell "S-3a9c.1")
+    (rat-kingdom-run-update space "S-3a9c.1" :state "working")
+    (should (string-match-p
+             "\\`  . READY +demo  S-3a9c · Pip-3a9c: Fix the parser +\\'"
+             (rat-kingdom-agent-view-test--line)))
+    (rat-kingdom-run-update space "S-3a9c.1" :state "blocked")
+    (should (string-match-p
+             "READY +demo  S-3a9c · Pip-3a9c: Fix the parser +run blocked +\\'"
+             (rat-kingdom-agent-view-test--line)))
+    (rat-kingdom-run-update space "S-3a9c.1" :state "ready")
+    (should (string-match-p "Fix the parser +run finished +\\'"
+                            (rat-kingdom-agent-view-test--line)))
+    (rat-kingdom-agent-view-test--mark shell "S-4b0d.1")
+    (should (string-match-p
+             "READY +demo  S-4b0d · Nibbles-4b0d: Survey the.* run starting +\\'"
+             (rat-kingdom-agent-view-test--line)))
+    (rat-kingdom-agent-view-test--mark shell "F-T-1")
+    (should (string-match-p
+             "READY +demo  Foreman Whiskers-T-1: Faster.* run starting +\\'"
+             (rat-kingdom-agent-view-test--line)))
+    (rat-kingdom-agent-view-test--mark shell "C-5c1e")
+    (should (string-match-p
+             "\\`  . READY +demo  Consul Scamper-5c1e: The release plan +\\'"
+             (rat-kingdom-agent-view-test--line)))
+    ;; A full card says the same.  A title too long for the card is
+    ;; cut, and the state is not.
+    (rat-kingdom-run-update space "C-5c1e" :state "exited")
+    (let ((rat-kingdom-agent-view-compact nil))
+      (should (string-match-p
+               "READY +demo  Consul Scamper-5c1e: The rel.* run exited  Claude "
+               (rat-kingdom-agent-view-test--render-text))))))
+
+(ert-deftest rat-kingdom-agent-view-test-run-parts ()
+  (rat-kingdom-agent-view-test--with-runs (space shell)
+    (rat-kingdom-agent-view-test--mark shell "S-3a9c.1")
+    (rat-kingdom-space-put space 'story :scope "demo" :identity "S-3a9c"
+                           :payload (list :title "Fix the parser"
+                                          :phase "wait" :step "implement"))
+    (let ((rat-kingdom-agent-view-card-compact-format
+           '(:left (status role story) :right (step run-state))))
+      (should (string-match-p
+               "READY +worker  S-3a9c +implement  run starting\\'"
+               (rat-kingdom-agent-view-test--line))))
+    ;; The default layout shows the step too.
+    (should (string-match-p "Pip-3a9c: Fix.* implement  run starting +\\'"
+                            (rat-kingdom-agent-view-test--line)))
+    (rat-kingdom-agent-view-test--mark shell "F-T-1")
+    (let ((rat-kingdom-agent-view-card-compact-format
+           '(:left (status role story) :right (step))))
+      (should (string-match-p "READY +foreman\\'"
+                              (rat-kingdom-agent-view-test--line))))))
+
+(ert-deftest rat-kingdom-agent-view-test-run-state-text ()
+  (should-not (rat-kingdom-agent-view--run-state-text nil 'ready))
+  (should-not (rat-kingdom-agent-view--run-state-text "working" 'ready))
+  (should-not (rat-kingdom-agent-view--run-state-text "exited" 'exited))
+  (should-not (rat-kingdom-agent-view--run-state-text "starting" 'starting))
+  (should (equal (rat-kingdom-agent-view--run-state-text "blocked" 'ready)
+                 "blocked"))
+  (should (equal (rat-kingdom-agent-view--run-state-text "ready" 'ready)
+                 "finished"))
+  (should (equal (rat-kingdom-agent-view--run-state-text "exited" 'working)
+                 "exited")))
+
+(ert-deftest rat-kingdom-agent-view-test-plain-card-unchanged ()
+  ;; A session rat-kingdom does not run keeps its card, rat-kingdom or not.
+  (rat-kingdom-agent-view-test--with-runs (_space shell)
+    (let ((line (rat-kingdom-agent-view-test--line)))
+      (should (string-match-p
+               "\\`  . READY +myproj  Refactor auth middleware +\\'" line))
+      (cl-letf (((symbol-function 'rat-kingdom-buffer-run) nil))
+        (should (equal (rat-kingdom-agent-view-test--line) line)))
+      ;; A run's id with no record left is no run either.
+      (rat-kingdom-agent-view-test--mark shell "S-ffff.1")
+      (should (equal (rat-kingdom-agent-view-test--line) line)))))
+
+(ert-deftest rat-kingdom-agent-view-test-run-change-p ()
+  (rat-kingdom-agent-view-test--with-runs (_space shell)
+    ;; No tracked session is a run.
+    (should-not (rat-kingdom-agent-view--run-change-p
+                 'out '(:category story :identity "S-3a9c")))
+    (rat-kingdom-agent-view-test--mark shell "S-3a9c.1")
+    (should (rat-kingdom-agent-view--run-change-p
+             'out '(:category run :identity "S-3a9c.1")))
+    (should-not (rat-kingdom-agent-view--run-change-p
+                 'out '(:category run :identity "S-4b0d.1")))
+    (should (rat-kingdom-agent-view--run-change-p
+             'out '(:category story :identity "S-3a9c")))
+    (should (rat-kingdom-agent-view--run-change-p
+             'out '(:category epic :identity "T-1")))
+    (should-not (rat-kingdom-agent-view--run-change-p
+                 'out '(:category fact :identity "x")))))
+
+(defun rat-kingdom-agent-view-test--wait-for (regexp)
+  "Run timers until the current buffer's text matches REGEXP, for 2s at most.
+Return non-nil if it matched."
+  (let ((end (+ (float-time) 2)))
+    (while (and (not (string-match-p regexp (buffer-string)))
+                (< (float-time) end))
+      (accept-process-output nil 0.02))
+    (string-match-p regexp (buffer-string))))
+
+(ert-deftest rat-kingdom-agent-view-test-run-change-redraws ()
+  ;; A run that becomes blocked in the space changes its card, and no
+  ;; agent-shell event comes.
+  (rat-kingdom-agent-view-test--with-runs (space shell)
+    (rat-kingdom-agent-view-test--mark shell "S-3a9c.1")
+    (rat-kingdom-run-update space "S-3a9c.1" :state "working")
+    (let ((rat-kingdom-agent-view-compact t)
+          (rat-kingdom-agent-view-run-interval 0)
+          (vui-render-delay nil))
+      (rat-kingdom-agent-view-test--render-buffer
+       (lambda ()
+         (should (string-match-p "Fix the parser" (buffer-string)))
+         (should-not (string-match-p "run blocked" (buffer-string)))
+         (rat-kingdom-run-update space "S-3a9c.1" :state "blocked")
+         (should (rat-kingdom-agent-view-test--wait-for "run blocked"))
+         ;; A new step of the story shows too.
+         (rat-kingdom-space-put space 'story :scope "demo" :identity "S-3a9c"
+                                :payload (list :title "Fix the parser"
+                                               :phase "wait" :step "review"))
+         (should (rat-kingdom-agent-view-test--wait-for "review  run blocked")))))))
 
 (provide 'rat-kingdom-agent-view-test)
 ;;; rat-kingdom-agent-view-test.el ends here

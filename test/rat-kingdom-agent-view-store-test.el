@@ -142,7 +142,7 @@ OVERRIDES is a plist of top-level keys."
                                             (:option-id . "reject")))))))))
     (rat-kingdom-agent-view-store-test--emit shell 'permission-request
                                              :tool-call-id "t1")
-    (should (eq (rat-kingdom-agent-view-store-test--status shell) 'blocked))
+    (should (eq (rat-kingdom-agent-view-store-test--status shell) 'waiting))
     (should (rat-kingdom-agent-view-session-needs-attention-p
              (rat-kingdom-agent-view-store-get shell)))
     (let ((permission (car (rat-kingdom-agent-view-session-permissions

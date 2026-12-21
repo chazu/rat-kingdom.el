@@ -78,14 +78,14 @@
 (defun rat-kingdom-agent-view-session-status (session)
   "Return the status of SESSION as a symbol.
 
-One of `exited', `blocked' (waiting on a permission), `working',
+One of `exited', `waiting' (a permission request waits), `working',
 `starting', `failed' (the last turn hit an error), `stopped' (the
 last turn ended for a reason other than finishing), `done' (a turn
 finished out of view and has not been looked at) or `ready'."
   (let ((reason (rat-kingdom-agent-view-session-stop-reason session)))
     (cond
      ((not (rat-kingdom-agent-view-session-alive session)) 'exited)
-     ((rat-kingdom-agent-view-session-permissions session) 'blocked)
+     ((rat-kingdom-agent-view-session-permissions session) 'waiting)
      ((rat-kingdom-agent-view-session-turn-start session) 'working)
      ((not (rat-kingdom-agent-view-session-ready session)) 'starting)
      ((rat-kingdom-agent-view-session-error session) 'failed)
@@ -96,7 +96,7 @@ finished out of view and has not been looked at) or `ready'."
 (defun rat-kingdom-agent-view-session-needs-attention-p (session)
   "Return non-nil when SESSION is waiting on the user."
   (memq (rat-kingdom-agent-view-session-status session)
-        '(blocked done failed)))
+        '(waiting done failed)))
 
 ;;;; Store
 

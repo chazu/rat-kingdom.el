@@ -33,6 +33,16 @@
 ;;
 ;; A card's first line shows the status, the project and the title on
 ;; the left, and the clock on the right.
+;;
+;; A card of a session that rat-kingdom runs, a run, says what the
+;; session is.  Its title names the run, as King or S-3a9c · Pip-3a9c:
+;; Fix the parser, its project is the run's repository, and the right
+;; side shows the workflow step of the run's story and the run's state
+;; when that says more than the status pill.  Every fact about a run
+;; comes from `rat-kingdom-buffer-run', read when the card is drawn, so
+;; the store keeps only what agent-shell says.  The view follows
+;; `rat-kingdom-space-change-functions' and draws those cards again when
+;; their run or story changes.
 ;; `rat-kingdom-agent-view-card-header-format' and
 ;; `rat-kingdom-agent-view-card-compact-format' change what goes where,
 ;; and `rat-kingdom-agent-view-card-parts' adds parts of your own.
@@ -55,7 +65,10 @@
 (declare-function agent-shell-view-traffic "agent-shell")
 (declare-function agent-shell-jump-to-latest-permission-button-row
                   "agent-shell")
+(declare-function rat-kingdom-buffer-run "rat-kingdom")
 (defvar agent-shell-cwd-function)
+(defvar rat-kingdom-run-buffer-id)
+(defvar rat-kingdom-space-change-functions)
 
 ;;;; Customization
 
@@ -109,6 +122,12 @@ window's height.  \\<rat-kingdom-agent-view-mode-map>\
   "When non-nil, ask before killing a session."
   :type 'boolean)
 
+(defcustom rat-kingdom-agent-view-run-interval 0.5
+  "The fewest seconds between two redraws for changes to runs.
+A change in the space to a run, a story or an epic draws the cards of
+rat-kingdom runs again, at most this often."
+  :type 'number)
+
 ;;;; Card layout
 
 (defconst rat-kingdom-agent-view--card-format-type
@@ -119,6 +138,10 @@ window's height.  \\<rat-kingdom-agent-view-mode-map>\
                        (const :tag "Agent name" agent)
                        (const :tag "Directory" dir)
                        (const :tag "Clock" clock)
+                       (const :tag "Role of a run" role)
+                       (const :tag "Story of a run" story)
+                       (const :tag "Workflow step of a run" step)
+                       (const :tag "State of a run" run-state)
                        (symbol :tag
                                "Part from `rat-kingdom-agent-view-card-parts'"))))
     `(list (const :format "" :left) (repeat :tag "Left" ,part)
@@ -126,7 +149,7 @@ window's height.  \\<rat-kingdom-agent-view-mode-map>\
   "Customize type of a card line layout.")
 
 (defcustom rat-kingdom-agent-view-card-header-format
-  '(:left (status project title) :right (agent clock))
+  '(:left (status project title) :right (step run-state agent clock))
   "Layout of the first line of a full card.
 The value is a plist (:left PARTS :right PARTS).  The :left PARTS
 are drawn in order from the left edge; the :right PARTS end at the
@@ -134,13 +157,22 @@ right edge.  Each part is a key of `rat-kingdom-agent-view-card-parts'.
 The built-in parts are:
 
   `status'    the status pill
-  `project'   the project the session works in, see
-              `rat-kingdom-agent-view-project-name'
-  `title'     the session title, a button that opens the session
+  `project'   the project the session works in: the repository of a
+              run, else see `rat-kingdom-agent-view-project-name'
+  `title'     the session title, a button that opens the session; a
+              run's title names the run
   `activity'  the tool call a working session is running
   `agent'     the agent's name
   `dir'       the session's directory, shortened
   `clock'     how long the turn has run, or how long ago it ended
+  `role'      a run's role: king, worker, researcher, foreman, consul
+  `story'     the id of a worker's story
+  `step'      the workflow step a worker's story is in
+  `run-state' a run's state, when it says more than the status pill
+
+A run is a session that rat-kingdom runs; see
+`rat-kingdom-agent-view-run'.  The last four parts show nothing on
+the card of any other session.
 
 A part that has nothing to show is left out.  The right side keeps
 its full width, and `title' and `activity' share what is left, cut
@@ -153,7 +185,7 @@ For the layout from before project names, use
   :type rat-kingdom-agent-view--card-format-type)
 
 (defcustom rat-kingdom-agent-view-card-compact-format
-  '(:left (status project title activity) :right (clock))
+  '(:left (status project title activity) :right (step run-state clock))
   "Layout of a compact card's line.
 The format is that of `rat-kingdom-agent-view-card-header-format'.
 For the layout from before project names, use
@@ -167,7 +199,11 @@ For the layout from before project names, use
     (activity . rat-kingdom-agent-view-part-activity)
     (agent    . rat-kingdom-agent-view-part-agent)
     (dir      . rat-kingdom-agent-view-part-dir)
-    (clock    . rat-kingdom-agent-view-part-clock))
+    (clock    . rat-kingdom-agent-view-part-clock)
+    (role     . rat-kingdom-agent-view-part-role)
+    (story    . rat-kingdom-agent-view-part-story)
+    (step     . rat-kingdom-agent-view-part-step)
+    (run-state . rat-kingdom-agent-view-part-run-state))
   "The built-in card parts and the functions that draw them.")
 
 (defcustom rat-kingdom-agent-view-card-parts
@@ -228,7 +264,7 @@ A longer name is cut and ends in an ellipsis."
   '((t :inherit (shadow italic)))
   "Face for a working session's current activity.")
 
-(defface rat-kingdom-agent-view-status-blocked
+(defface rat-kingdom-agent-view-status-waiting
   '((t :inherit warning))
   "Colour of sessions waiting on a permission.")
 
@@ -262,6 +298,10 @@ A longer name is cut and ends in an ellipsis."
   '((t :inherit shadow))
   "Colour of sessions whose agent process is gone.")
 
+(defface rat-kingdom-agent-view-run-blocked
+  '((t :inherit (warning bold)))
+  "Face for the state of a run whose agent called the block tool.")
+
 (defface rat-kingdom-agent-view-button
   '((t :inherit custom-button))
   "Face for card buttons.")
@@ -292,7 +332,7 @@ A longer name is cut and ends in an ellipsis."
   "Frames of the working indicator.")
 
 (defconst rat-kingdom-agent-view--statuses
-  '((blocked  "◆" "NEEDS YOU" rat-kingdom-agent-view-status-blocked)
+  '((waiting  "◆" "NEEDS YOU" rat-kingdom-agent-view-status-waiting)
     (working  nil "WORKING"   rat-kingdom-agent-view-status-working)
     (done     "●" "DONE"      rat-kingdom-agent-view-status-done)
     (failed   "✗" "FAILED"    rat-kingdom-agent-view-status-failed)
@@ -421,22 +461,8 @@ directories just left of it line up from card to card."
 
 ;;;; Project names
 
-(defvar rat-kingdom-directory)
-
 (defvar rat-kingdom-agent-view--project-names (make-hash-table :test #'equal)
   "Project names already worked out, by directory.")
-
-(defun rat-kingdom-agent-view--rat-kingdom-repo (dir)
-  "Return the repository name if DIR is in a rat-kingdom worktree, else nil.
-Such a worktree is <rat-kingdom-directory>/worktrees/<repo>/<id>."
-  (let ((root (and (bound-and-true-p rat-kingdom-directory)
-                   (file-name-as-directory
-                    (expand-file-name "worktrees" rat-kingdom-directory)))))
-    (if (and root (string-prefix-p root dir))
-        (let ((parts (split-string (substring dir (length root)) "/" t)))
-          (and (cdr parts) (car parts)))
-      (when (string-match "/rat-kingdom/worktrees/\\([^/]+\\)/[^/]+" dir)
-        (match-string 1 dir)))))
 
 (defun rat-kingdom-agent-view--git-toplevel (dir)
   "Return the top directory of the Git work tree DIR is in, or nil."
@@ -453,21 +479,118 @@ Such a worktree is <rat-kingdom-directory>/worktrees/<repo>/<id>."
 
 (defun rat-kingdom-agent-view-project-name (dir)
   "Return the name of the project directory DIR belongs to.
-In a rat-kingdom worktree, that is the repository the worktree is
-of.  Otherwise it is the name of the top of DIR's Git work tree, or
-failing that DIR's own name.  The answer is kept per directory, so
-Git runs once for each."
+That is the name of the top of DIR's Git work tree, or failing that
+DIR's own name.  The answer is kept per directory, so Git runs once
+for each.  The card of a rat-kingdom run names the run's repository
+instead; see `rat-kingdom-agent-view-part-project'."
   (let ((dir (file-name-as-directory (expand-file-name dir))))
     (or (gethash dir rat-kingdom-agent-view--project-names)
         (puthash dir
-                 (or (rat-kingdom-agent-view--rat-kingdom-repo dir)
-                     (when-let* ((top (rat-kingdom-agent-view--git-toplevel
+                 (or (when-let* ((top (rat-kingdom-agent-view--git-toplevel
                                        dir)))
                        (file-name-nondirectory (directory-file-name top)))
                      (let ((base (file-name-nondirectory
                                   (directory-file-name dir))))
                        (if (string-empty-p base) dir base)))
                  rat-kingdom-agent-view--project-names))))
+
+;;;; Runs
+;;
+;; A session that rat-kingdom runs is a run.  What the card says about
+;; the run is read from `rat-kingdom-buffer-run' as the card is drawn,
+;; never kept in the store.
+
+(defvar rat-kingdom-agent-view--runs nil
+  "Hash table of the runs read in this render, by shell buffer, or nil.
+A render reads each session's run once, whatever its parts ask.")
+
+(defun rat-kingdom-agent-view--read-run (buffer)
+  "Return the description of the run whose agent works in BUFFER, or nil.
+That is what `rat-kingdom-buffer-run' returns.  nil also when
+rat-kingdom is not loaded, or when the space cannot be read."
+  (when (and (fboundp 'rat-kingdom-buffer-run)
+             (buffer-live-p buffer)
+             (boundp 'rat-kingdom-run-buffer-id)
+             (buffer-local-value 'rat-kingdom-run-buffer-id buffer))
+    (condition-case err
+        (rat-kingdom-buffer-run buffer)
+      (error (message "rat-kingdom-agent-view: %s"
+                      (error-message-string err))
+             nil))))
+
+(defun rat-kingdom-agent-view-run (session)
+  "Return the rat-kingdom run SESSION is, or nil if it is no run.
+The value is a property list, as `rat-kingdom-buffer-run' describes:
+`:role', `:id', `:name', `:story', `:step', `:title', `:repo' and
+`:state'.  For functions in `rat-kingdom-agent-view-card-parts'."
+  (let ((buffer (rat-kingdom-agent-view-session-buffer session)))
+    (if (not rat-kingdom-agent-view--runs)
+        (rat-kingdom-agent-view--read-run buffer)
+      (let ((run (gethash buffer rat-kingdom-agent-view--runs 'unread)))
+        (if (not (eq run 'unread))
+            run
+          (puthash buffer (rat-kingdom-agent-view--read-run buffer)
+                   rat-kingdom-agent-view--runs))))))
+
+(defun rat-kingdom-agent-view--run-title (run)
+  "Return the title of the card of RUN, or nil if it has none.
+That is King, S-3a9c · Pip-3a9c: Fix the parser for a worker,
+Foreman Whiskers-T-1: Faster builds, or Consul Scamper-5c1e: The
+release plan."
+  (let* ((name (or (plist-get run :name) (plist-get run :id)))
+         (title (plist-get run :title))
+         (text (pcase (plist-get run :role)
+                 ('king "King")
+                 ((or 'rat 'researcher)
+                  (concat (string-join
+                           (delq nil (list (plist-get run :story) name))
+                           " · ")
+                          (and title (concat ": " title))))
+                 ('foreman (concat "Foreman " name
+                                   (and title (concat ": " title))))
+                 ('consul (concat "Consul " name
+                                  (and title (concat ": " title)))))))
+    (unless (or (null text) (string-empty-p text))
+      text)))
+
+(defconst rat-kingdom-agent-view--role-names
+  '((king . "king") (rat . "worker") (researcher . "researcher")
+    (foreman . "foreman") (consul . "consul"))
+  "Run role to the word a card shows for it.")
+
+(defun rat-kingdom-agent-view--run-state-text (state status)
+  "Return the words for the run STATE on a card in STATUS, or nil.
+STATE is a run's state, a string such as \"blocked\".  STATUS is the
+session's status.  Return nil when the state says no more than the
+status pill: a run is working from when its agent starts until it
+reports, and a state of the same name as STATUS adds nothing."
+  (let ((text (if (equal state "ready") "finished" state)))
+    (unless (or (null state)
+                (equal state "working")
+                (equal text (symbol-name status)))
+      text)))
+
+(defun rat-kingdom-agent-view--run-change-p (op subject)
+  "Return non-nil when OP on SUBJECT in the space may change a card.
+OP and SUBJECT are as for `rat-kingdom-space-change-functions'.  A
+change to a run that a tracked session is, and any change to a story,
+an epic or the tuples of an owner, may change a run's card when some
+tracked session is a run."
+  (let ((ids (and (boundp 'rat-kingdom-run-buffer-id)
+                  (delq nil
+                        (mapcar
+                         (lambda (session)
+                           (let ((buffer (rat-kingdom-agent-view-session-buffer
+                                          session)))
+                             (and (buffer-live-p buffer)
+                                  (buffer-local-value
+                                   'rat-kingdom-run-buffer-id buffer))))
+                         (rat-kingdom-agent-view-store-sessions))))))
+    (and ids
+         (or (memq op '(sweep expire))
+             (pcase (plist-get subject :category)
+               ('run (member (plist-get subject :identity) ids))
+               ((or 'story 'epic) t))))))
 
 ;;;; Card parts
 ;;
@@ -490,17 +613,27 @@ For functions in `rat-kingdom-agent-view-card-parts'.")
 
 (defun rat-kingdom-agent-view-part-project (session _status)
   "Return the project SESSION works in, cut to fit.
-The width is `rat-kingdom-agent-view-project-max-width'."
-  (when-let* ((cwd (rat-kingdom-agent-view-session-cwd session)))
-    (propertize (rat-kingdom-agent-view--fit
-                 (rat-kingdom-agent-view-project-name cwd)
-                 rat-kingdom-agent-view-project-max-width)
-                'face 'rat-kingdom-agent-view-project
-                'help-echo cwd)))
+That is the repository of a rat-kingdom run, else the project of
+SESSION's directory, `rat-kingdom-agent-view-project-name'.  The
+width is `rat-kingdom-agent-view-project-max-width'."
+  (let ((cwd (rat-kingdom-agent-view-session-cwd session)))
+    (when-let* ((name (or (plist-get (rat-kingdom-agent-view-run session)
+                                     :repo)
+                          (and cwd (rat-kingdom-agent-view-project-name
+                                    cwd)))))
+      (propertize (rat-kingdom-agent-view--fit
+                   name rat-kingdom-agent-view-project-max-width)
+                  'face 'rat-kingdom-agent-view-project
+                  'help-echo cwd))))
 
 (defun rat-kingdom-agent-view-part-title (session _status)
-  "Return SESSION's title, or its buffer's name when it has none."
-  (propertize (or (rat-kingdom-agent-view-session-title session)
+  "Return SESSION's title.
+The title of a rat-kingdom run names the run, as
+`rat-kingdom-agent-view--run-title' says.  Other sessions show their
+own title, or their buffer's name when they have none."
+  (propertize (or (rat-kingdom-agent-view--run-title
+                   (rat-kingdom-agent-view-run session))
+                  (rat-kingdom-agent-view-session-title session)
                   (buffer-name (rat-kingdom-agent-view-session-buffer session)))
               'face 'rat-kingdom-agent-view-title))
 
@@ -532,6 +665,43 @@ The card width is `rat-kingdom-agent-view-card-width'."
   "Return SESSION's clock, right-aligned in a fixed-width cell."
   (propertize (rat-kingdom-agent-view--clock-cell session)
               'face 'rat-kingdom-agent-view-meta))
+
+(defun rat-kingdom-agent-view-part-role (session _status)
+  "Return the role of the rat-kingdom run SESSION is, or nil."
+  (when-let* ((role (plist-get (rat-kingdom-agent-view-run session) :role)))
+    (propertize (or (alist-get role rat-kingdom-agent-view--role-names)
+                    (symbol-name role))
+                'face 'rat-kingdom-agent-view-meta)))
+
+(defun rat-kingdom-agent-view-part-story (session _status)
+  "Return the id of the story of the worker SESSION is, or nil."
+  (let ((run (rat-kingdom-agent-view-run session)))
+    (when-let* ((story (plist-get run :story)))
+      (propertize story
+                  'face 'rat-kingdom-agent-view-meta
+                  'help-echo (plist-get run :title)))))
+
+(defun rat-kingdom-agent-view-part-step (session _status)
+  "Return the workflow step of the story of the worker SESSION is, or nil."
+  (when-let* ((step (plist-get (rat-kingdom-agent-view-run session) :step)))
+    (propertize step
+                'face 'rat-kingdom-agent-view-meta
+                'help-echo "The workflow step the story is in")))
+
+(defun rat-kingdom-agent-view-part-run-state (session status)
+  "Return the state of the rat-kingdom run SESSION is, in STATUS, or nil.
+The part shows only a state that says more than the status pill, such
+as a worker whose agent is ready and whose run is blocked; see
+`rat-kingdom-agent-view--run-state-text'."
+  (let* ((run (rat-kingdom-agent-view-run session))
+         (state (plist-get run :state)))
+    (when-let* ((text (rat-kingdom-agent-view--run-state-text state status)))
+      (propertize (concat "run " text)
+                  'face (if (equal state "blocked")
+                            'rat-kingdom-agent-view-run-blocked
+                          'rat-kingdom-agent-view-meta)
+                  'help-echo (format "The rat-kingdom run %s is %s"
+                                     (plist-get run :id) state)))))
 
 (defun rat-kingdom-agent-view--part-string (part session status)
   "Return PART of SESSION's card in STATUS, or nil when it shows nothing."
@@ -663,7 +833,7 @@ FORMAT is as `rat-kingdom-agent-view-card-header-format' describes."
 ;;;; Ordering
 
 (defconst rat-kingdom-agent-view--attention-rank
-  '((blocked . 0) (failed . 1) (done . 2) (working . 3) (starting . 4)
+  '((waiting . 0) (failed . 1) (done . 2) (working . 3) (starting . 4)
     (stopped . 5) (ready . 6) (exited . 7))
   "Sort rank of each status under the `attention' order.")
 
@@ -851,7 +1021,7 @@ The line is cut to WIDTH columns."
 (defun rat-kingdom-agent-view--render-permission (session permission width)
   "Return the block for SESSION's pending PERMISSION, WIDTH wide."
   (let* ((buffer (rat-kingdom-agent-view-session-buffer session))
-         (bar (propertize "▌ " 'face 'rat-kingdom-agent-view-status-blocked))
+         (bar (propertize "▌ " 'face 'rat-kingdom-agent-view-status-waiting))
          (kind (plist-get permission :kind))
          (heading (rat-kingdom-agent-view--fit
                    (concat (if kind (format "%s: " kind) "")
@@ -861,7 +1031,7 @@ The line is cut to WIDTH columns."
      (vui-hstack :spacing 0
                  (vui-text bar)
                  (vui-text (concat "⚠ " heading)
-                   :face 'rat-kingdom-agent-view-status-blocked))
+                   :face 'rat-kingdom-agent-view-status-waiting))
      (vui-hstack
       :spacing 0
       (vui-text bar)
@@ -894,7 +1064,7 @@ The line is cut to WIDTH columns."
                  (list
                   (rat-kingdom-agent-view--button
                    "Open" (lambda () (rat-kingdom-agent-view--open buffer)))
-                  (when (memq status '(working blocked))
+                  (when (memq status '(working waiting))
                     (rat-kingdom-agent-view--button
                      "Interrupt"
                      (lambda () (rat-kingdom-agent-view--interrupt buffer))))
@@ -981,7 +1151,8 @@ The card is one line unless SESSION is waiting on a permission or failed."
 
 (defun rat-kingdom-agent-view--render-root ()
   "Return the whole dashboard."
-  (let* ((width (rat-kingdom-agent-view--width))
+  (let* ((rat-kingdom-agent-view--runs (make-hash-table :test #'eq))
+         (width (rat-kingdom-agent-view--width))
          (sessions (rat-kingdom-agent-view--ordered-sessions))
          (compact (rat-kingdom-agent-view--compact-p sessions))
          (rat-kingdom-agent-view--project-column
@@ -1025,7 +1196,7 @@ RET open · a/r allow/reject · i interrupt · \
 (defun rat-kingdom-agent-view--ticking-p ()
   "Return non-nil when some card shows a clock that runs."
   (seq-some (lambda (s) (memq (rat-kingdom-agent-view-session-status s)
-                              '(working blocked starting)))
+                              '(working waiting starting)))
             (rat-kingdom-agent-view-store-sessions)))
 
 (vui-defcomponent rat-kingdom-agent-view-dashboard ()
@@ -1043,12 +1214,35 @@ RET open · a/r allow/reject · i interrupt · \
                      1 1 (lambda ()
                            (when (or (rat-kingdom-agent-view--ticking-p)
                                      (zerop (% (cl-incf beats) 30)))
-                             (funcall bump))))))
+                             (funcall bump)))))
+             ;; A change to a run or its story redraws at most every
+             ;; `rat-kingdom-agent-view-run-interval' seconds.
+             (run-timer nil)
+             (run-last 0)
+             (run-bump (lambda ()
+                         (setq run-timer nil
+                               run-last (float-time))
+                         (funcall bump)))
+             (space-listener
+              (lambda (_space op subject)
+                (when (and (not run-timer)
+                           (rat-kingdom-agent-view--run-change-p op subject))
+                  (setq run-timer
+                        (run-at-time
+                         (max 0 (- (+ run-last
+                                      rat-kingdom-agent-view-run-interval)
+                                   (float-time)))
+                         nil run-bump))))))
         (add-hook 'rat-kingdom-agent-view-store-change-functions listener)
+        (add-hook 'rat-kingdom-space-change-functions space-listener)
         (lambda ()
           (cancel-timer timer)
+          (when (timerp run-timer)
+            (cancel-timer run-timer))
           (remove-hook 'rat-kingdom-agent-view-store-change-functions
-                       listener))))
+                       listener)
+          (remove-hook 'rat-kingdom-space-change-functions
+                       space-listener))))
     (ignore tick)
     (rat-kingdom-agent-view--render-root)))
 

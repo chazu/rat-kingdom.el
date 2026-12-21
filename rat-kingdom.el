@@ -439,6 +439,8 @@ not started.  Otherwise return a property list:
   `:id'     the run's id, as S-3a9c.1, F-T-1, C-3a9c or king
   `:name'   its display name, as Pip-3a9c; nil for the king
   `:story'  the id of the story of a rat or researcher, else nil
+  `:step'   the name of the workflow step that story is in, or nil
+            when it is between steps
   `:title'  the title of that story, the title of a foreman's epic,
             or a consul's topic; nil for the king
   `:repo'   the name of its repository; nil for the king
@@ -452,16 +454,16 @@ rest is read from the space at each call, so it is current."
               (space (rat-kingdom-space-default))
               (run (rat-kingdom-run-get space id)))
     (let* ((role (intern (plist-get run :role)))
-           (story (and (memq role '(rat researcher)) (plist-get run :story))))
+           (story (and (memq role '(rat researcher)) (plist-get run :story)))
+           (token (and story (rat-kingdom-story-get space story))))
       (list :role role
             :id id
             :name (rat-kingdom-run-display-name run)
             :story story
+            :step (plist-get (plist-get token :payload) :step)
             :title (pcase role
                      ((or 'rat 'researcher)
-                      (when-let* ((token (and story (rat-kingdom-story-get
-                                                     space story))))
-                        (plist-get (plist-get token :payload) :title)))
+                      (plist-get (plist-get token :payload) :title))
                      ('foreman
                       (when-let* ((epic (plist-get run :epic))
                                   (record (rat-kingdom-epic-record
