@@ -38,12 +38,19 @@
          (inhibit-message t))
      ,@body))
 
+(defconst rat-kingdom-reload-test--not-listed
+  '("rat-kingdom-agent-view-store")
+  "Source files that `rat-kingdom--files' leaves out on purpose.
+rat-kingdom.el does not load them yet, so a reload must not either.")
+
 (ert-deftest rat-kingdom-reload-test-lists-every-file ()
   (let ((directory (rat-kingdom--directory)))
     (should (file-exists-p (expand-file-name "rat-kingdom.el" directory)))
-    (should (equal (sort (mapcar #'file-name-base
-                                 (directory-files directory nil
-                                                  "\\`rat-kingdom.*\\.el\\'"))
+    (should (equal (sort (seq-difference
+                          (mapcar #'file-name-base
+                                  (directory-files directory nil
+                                                   "\\`rat-kingdom.*\\.el\\'"))
+                          rat-kingdom-reload-test--not-listed)
                          #'string<)
                    (sort (copy-sequence rat-kingdom--files) #'string<)))))
 
