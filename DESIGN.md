@@ -4,8 +4,8 @@ Status: draft, 2026-11-12. Section 15 says what is built.
 
 rat-kingdom is an Emacs-native swarm orchestrator. It descends from imp
 (`~/.imp`), rk2 (`~/dev/go/rk2`) and procyon-park, and runs on the
-existing Emacs agent tooling: agent-shell, deathless, a2ui and the in-Emacs
-MCP endpoint.
+existing Emacs agent tooling: agent-shell, a2ui and the in-Emacs MCP
+endpoint. Its own agent view shows every agent-shell session (section 14).
 
 ## 1. Goals
 
@@ -45,7 +45,7 @@ MCP endpoint.
             user
              │
    ┌─────────┴──────────────────────────── Emacs ───────────────────────┐
-   │  king (agent-shell)      dashboard (deathless + rat-kingdom views)         │
+   │  king (agent-shell)    dashboard (agent view + rat-kingdom views)  │
    │        │ tools                    ▲                                │
    │        ▼                          │ change hooks                   │
    │  ┌───────────┐   match    ┌───────┴──────┐   spawn   ┌───────────┐ │
@@ -1036,7 +1036,8 @@ queue and start in order as workers end.
 
 The process state comes from agent-shell's events (session ready, turn
 ended with its stop reason, tool call, permission request, error, process
-gone), the way deathless's store already reads them. The outcome comes only
+gone), the way the agent view's store (`rat-kingdom-agent-view-store.el`)
+reads them. The outcome comes only
 from the worker's `finish` or `block` tool. A turn ending says nothing
 about whether the task is done.
 
@@ -1243,8 +1244,9 @@ by reading both; not yet exercised by a test):
 - `agent-shell-insert` with `:submit t` sends a prompt to a shell.
   `agent-shell-subscribe-to` delivers its events.
 - `agent-shell--start` and the shell's state are internal to agent-shell.
-  deathless and meta-agent-shell already depend on both. rat-kingdom keeps
-  every such call in one file.
+  meta-agent-shell already depends on both. rat-kingdom keeps every such
+  call in one file, `rat-kingdom-agent-shell.el`, and the agent view's
+  store reads the shell's state only through its helpers.
 
 ### 8.5 Agents
 
@@ -1944,9 +1946,19 @@ backlog of stale ticks from firing all at once.
 
 ## 14. UI
 
-- **Dashboard**: deathless cards gain the story, its place and the run
-  state. New sections list stuck tokens, review requests and blocked runs,
-  each with its actions as buttons.
+- **Agent view** (built: `rat-kingdom-agent-view.el` over the store in
+  `rat-kingdom-agent-view-store.el`): a vui card for each agent-shell
+  session, the king's and the rats' too. A card shows the session's status,
+  project, current tool call and clock, and a pending permission request
+  with its options as buttons. The store updates from agent-shell's events
+  and polls nothing. rat-kingdom.el does not load the view, so loading
+  rat-kingdom does not load it: `rat-kingdom-agent-view`,
+  `rat-kingdom-agent-view-new` and `rat-kingdom-agent-view-tracking-mode`
+  are autoloaded. Not built: the cards gain the story, its place and the
+  run state, and new sections list stuck tokens, review requests and
+  blocked runs, each with its actions as buttons. The view's statuses are
+  a session's: its `blocked` is a pending permission request, not a run
+  that called `block`.
 - **Review**: magit for the diff, a2ui for a verdict form.
 - **Docs**: a new draft opens in the main pane.
 - **Commands**: a transient menu for start, tell, move, integrate,
@@ -1958,7 +1970,7 @@ space, reactions and workflows do not change.
 
 ### 14.1 a2ui surfaces
 
-deathless stays the per-session view. a2ui surfaces show the factory: the
+The agent view stays the per-session view. a2ui surfaces show the factory: the
 stories, the space and the rules. They come in two kinds.
 
 - **Engine-drawn**: rat-kingdom renders the surface from elisp and binds its data
@@ -2305,8 +2317,14 @@ wait longer for review than for implementation.
      `rat-kingdom-epic.el`);
    - `repo_add`'s and `rat-kingdom-add-repo`'s `mixins` and `git`
      arguments for the registration layer.
-9. **Dashboard** additions with the factory floor, attention queue and
-   review card (surfaces 1 to 3), then the remaining surfaces.
+9. **Dashboard**. The agent view is built (section 14:
+   `rat-kingdom-agent-view.el`, `rat-kingdom-agent-view-store.el`): cards
+   of agent-shell sessions with permission requests as buttons, its
+   commands autoloaded, and its files loaded again by
+   `rat-kingdom-reload` only if they were loaded. Tested with vui and
+   fake shells. Not built: the story on its cards, and the factory floor,
+   attention queue and review card (surfaces 1 to 3), then the remaining
+   surfaces.
 10. **Ingress** sidecar and ambient agents.
 
 Tests use scripted fake agents and disposable repositories, as rk2's

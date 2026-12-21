@@ -38,21 +38,147 @@
          (inhibit-message t))
      ,@body))
 
-(defconst rat-kingdom-reload-test--not-listed
-  '("rat-kingdom-agent-view-store" "rat-kingdom-agent-view")
-  "Source files that `rat-kingdom--files' leaves out on purpose.
-rat-kingdom.el does not load them yet, so a reload must not either.")
-
+;; Every source file is in `rat-kingdom--files', the optional ones too.
 (ert-deftest rat-kingdom-reload-test-lists-every-file ()
   (let ((directory (rat-kingdom--directory)))
     (should (file-exists-p (expand-file-name "rat-kingdom.el" directory)))
-    (should (equal (sort (seq-difference
-                          (mapcar #'file-name-base
-                                  (directory-files directory nil
-                                                   "\\`rat-kingdom.*\\.el\\'"))
-                          rat-kingdom-reload-test--not-listed)
+    (should (equal (sort (mapcar #'file-name-base
+                                 (directory-files directory nil
+                                                  "\\`rat-kingdom.*\\.el\\'"))
                          #'string<)
-                   (sort (copy-sequence rat-kingdom--files) #'string<)))))
+                   (sort (copy-sequence rat-kingdom--files) #'string<)))
+    (dolist (name rat-kingdom--optional-files)
+      (should (member name rat-kingdom--files)))))
+
+(defconst rat-kingdom-reload-test--view-files
+  '("rat-kingdom-agent-view-store" "rat-kingdom-agent-view")
+  "The agent view's files, which rat-kingdom.el does not load.")
+
+(defun rat-kingdom-reload-test--loaded-names (files)
+  "Return the base names of FILES, as `rat-kingdom--load-files' returns."
+  (mapcar #'file-name-base files))
+
+(defmacro rat-kingdom-reload-test--without-features (hidden &rest body)
+  "Run BODY with `featurep' false for each feature in HIDDEN.
+Binding `features' does not do this: in Emacs 32, `featurep' ignores a
+let-binding of `features'."
+  (declare (indent 1) (debug t))
+  (let ((original (make-symbol "original")))
+    `(let ((,original (symbol-function 'featurep)))
+       (cl-letf (((symbol-function 'featurep)
+                  (lambda (feature &optional subfeature)
+                    (and (not (memq feature ,hidden))
+                         (funcall ,original feature subfeature)))))
+         ,@body))))
+
+(ert-deftest rat-kingdom-reload-test-leaves-the-view-unloaded ()
+  ;; As in an Emacs that has loaded rat-kingdom and never used the view.
+  (rat-kingdom-reload-test--isolated
+    (rat-kingdom-reload-test--without-features
+        '(rat-kingdom-agent-view rat-kingdom-agent-view-store)
+      (let ((names (rat-kingdom-reload-test--loaded-names
+                    (rat-kingdom--load-files (rat-kingdom--directory)))))
+        (should (member "rat-kingdom" names))
+        (dolist (name rat-kingdom-reload-test--view-files)
+          (should-not (member name names)))))))
+
+(ert-deftest rat-kingdom-reload-test-loads-no-view-in-a-fresh-emacs ()
+  ;; Loading rat-kingdom, and then every one of its files again, loads
+  ;; neither the view nor vui.  A fresh Emacs checks this, since this
+  ;; one may have loaded them for other tests.
+  (let* ((directory (rat-kingdom--directory))
+         (form `(progn
+                  (require 'rat-kingdom)
+                  (let ((inhibit-message t))
+                    (rat-kingdom--load-files ,directory))
+                  (prin1 (list (featurep 'rat-kingdom-agent-view)
+                               (featurep 'rat-kingdom-agent-view-store)
+                               (featurep 'vui)))))
+         (output
+          (with-temp-buffer
+            (should (eql 0 (call-process
+                            (expand-file-name invocation-name
+                                              invocation-directory)
+                            nil '(t nil) nil
+                            "-Q" "--batch" "-L" directory
+                            "--eval" (prin1-to-string form))))
+            (buffer-string))))
+    (should (equal (car (last (split-string output "\n" t)))
+                   "(nil nil nil)"))))
+
+(ert-deftest rat-kingdom-reload-test-reloads-the-loaded-view ()
+  (require 'rat-kingdom-agent-view)
+  (rat-kingdom-reload-test--isolated
+    (let ((refresh (symbol-function 'rat-kingdom-agent-view-refresh))
+          (track (symbol-function 'rat-kingdom-agent-view-store-track))
+          (sessions rat-kingdom-agent-view--sessions)
+          (map rat-kingdom-agent-view-mode-map))
+      (unwind-protect
+          (progn
+            ;; What an Emacs that loaded an older version holds.
+            (fset 'rat-kingdom-agent-view-refresh #'ignore)
+            (fset 'rat-kingdom-agent-view-store-track #'ignore)
+            (let ((names (rat-kingdom-reload-test--loaded-names
+                          (rat-kingdom--load-files (rat-kingdom--directory)))))
+              (dolist (name rat-kingdom-reload-test--view-files)
+                (should (member name names)))
+              ;; The store comes before the view, which requires it.
+              (should (< (seq-position names "rat-kingdom-agent-view-store")
+                         (seq-position names "rat-kingdom-agent-view"))))
+            (should-not (eq (symbol-function 'rat-kingdom-agent-view-refresh)
+                            #'ignore))
+            (should-not (eq (symbol-function
+                             'rat-kingdom-agent-view-store-track)
+                            #'ignore))
+            ;; The view's keymap is made again; the tracked sessions stay.
+            (should (keymapp rat-kingdom-agent-view-mode-map))
+            (should-not (eq rat-kingdom-agent-view-mode-map map))
+            (should (eq rat-kingdom-agent-view--sessions sessions)))
+        (fset 'rat-kingdom-agent-view-refresh refresh)
+        (fset 'rat-kingdom-agent-view-store-track track)))))
+
+(ert-deftest rat-kingdom-reload-test-reloads-only-the-loaded-store ()
+  ;; `rat-kingdom-agent-view-tracking-mode' loads the store alone.
+  (require 'rat-kingdom-agent-view-store)
+  (rat-kingdom-reload-test--isolated
+    (rat-kingdom-reload-test--without-features '(rat-kingdom-agent-view)
+      (let ((names (rat-kingdom-reload-test--loaded-names
+                    (rat-kingdom--load-files (rat-kingdom--directory)))))
+        (should (member "rat-kingdom-agent-view-store" names))
+        (should-not (member "rat-kingdom-agent-view" names))))))
+
+(ert-deftest rat-kingdom-reload-test-autoloads-the-view ()
+  ;; The view's commands are autoloaded from their own files.
+  (let* ((temp (make-temp-file "rat-kingdom-loaddefs-" t))
+         ;; `loaddefs-generate' writes nothing to a file that exists, so
+         ;; the output is a new file in a temporary directory.
+         (output (expand-file-name "loaddefs.el" temp))
+         (forms nil))
+    (unwind-protect
+        (progn
+          (let ((inhibit-message t))
+            (loaddefs-generate (rat-kingdom--directory) output))
+          (with-temp-buffer
+            (insert-file-contents output)
+            (condition-case nil
+                (while t (push (read (current-buffer)) forms))
+              (end-of-file nil))))
+      (delete-directory temp t))
+    (let ((autoloads
+           (delq nil (mapcar (lambda (form)
+                               (when (eq (car-safe form) 'autoload)
+                                 ;; The file is named relative to the
+                                 ;; output's directory.
+                                 (cons (cadr (cadr form))
+                                       (file-name-nondirectory
+                                        (nth 2 form)))))
+                             forms))))
+      (pcase-dolist (`(,command . ,file)
+                     '((rat-kingdom-agent-view . "rat-kingdom-agent-view")
+                       (rat-kingdom-agent-view-new . "rat-kingdom-agent-view")
+                       (rat-kingdom-agent-view-tracking-mode
+                        . "rat-kingdom-agent-view-store")))
+        (should (equal (alist-get command autoloads) file))))))
 
 (ert-deftest rat-kingdom-reload-test-replaces-stale-defaults ()
   (rat-kingdom-reload-test--isolated

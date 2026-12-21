@@ -337,6 +337,219 @@ this at most every `rat-kingdom-ledger-interval` seconds (1), and each
 time it reads the trackers again. If you change an epic with `br`, press
 `g` to see it. The ledger needs a2ui.
 
+### The agent view
+
+`M-x rat-kingdom-agent-view` shows a live view of every agent-shell
+session in Emacs: the king, the rats, and the shells you started
+yourself. Each session is a card.
+
+```
+  ◆ NEEDS YOU  api  Refactor auth middleware                  Claude        0s
+               Opus 5.5 · ctx 45.2k/200.0k (23%) · $0.42
+               ▌ ⚠ edit: Edit src/auth/middleware.ts
+               ▌  Allow   Always Allow   Reject   Show
+                Open   Interrupt   Kill
+
+  ◑ WORKING    foo  Fix flaky integration test in CI           Claude     1m03s
+               Opus 5.5 · ctx 45.2k/200.0k (23%) · $0.42
+               ↳ Run npm test -- --grep flaky
+                Open   Interrupt   Kill
+```
+
+A card shows:
+
+- the session's status;
+- the project it works in;
+- what it does now, which is its latest tool call;
+- buttons for what you can do about it.
+
+When a session asks for permission, the card shows the request with its
+options as buttons. You can answer it without opening the shell.
+
+The cards update from agent-shell's own events, so a card changes when its
+agent does. Nothing polls. A timer draws the view again once a second, only
+to keep the clocks running.
+
+The view is in `rat-kingdom-agent-view.el`, and the store of sessions that
+it draws from is in `rat-kingdom-agent-view-store.el`. Loading rat-kingdom
+does not load them. `rat-kingdom-agent-view`, `rat-kingdom-agent-view-new`
+and `rat-kingdom-agent-view-tracking-mode` are autoloaded. To give the view
+a key:
+
+```elisp
+(keymap-global-set "C-c a d" #'rat-kingdom-agent-view)
+```
+
+#### Tracking
+
+The view shows only the sessions that the store tracks.
+`M-x rat-kingdom-agent-view` turns on `rat-kingdom-agent-view-tracking-mode`,
+which tracks every agent-shell buffer that exists and every one that starts
+from then on. To track sessions from the start of Emacs, before you first
+open the view, turn the mode on in your init file:
+
+```elisp
+(rat-kingdom-agent-view-tracking-mode 1)
+```
+
+The store keeps nothing on disk. After a restart of Emacs it is built
+again from the live shells.
+
+#### Keys
+
+| Key        | On a card                          |
+|------------|------------------------------------|
+| `RET`, `o` | open the session                   |
+| `a`        | allow the pending tool call once   |
+| `A`        | always allow it                    |
+| `r`        | reject it                          |
+| `s`        | show the request in the shell      |
+| `i`        | interrupt the running turn         |
+| `k`        | kill the session                   |
+| `R`        | restart with a fresh conversation  |
+| `m` / `M`  | set session mode / model           |
+| `t`        | view ACP traffic                   |
+
+| Key       | Anywhere                                 |
+|-----------|------------------------------------------|
+| `n` / `p` | next / previous card                     |
+| `N`       | next card waiting on you (wraps around)  |
+| `TAB`     | next button                              |
+| `c`       | new agent (prompts for a directory)      |
+| `v`       | switch between compact and full cards    |
+| `g`       | read every session again                 |
+| `q`       | quit                                     |
+| `?`       | describe the keys                        |
+
+You can also click every button with the mouse.
+
+Be careful with `k` and `R` on a rat's card. If you kill a rat's shell,
+rat-kingdom records its run as `exited`, a lost worker. `R` starts a new
+conversation, and drops the session id that rat-kingdom resumes the rat
+from after a restart. To stop a story, use `M-x rat-kingdom-cancel-story`
+or ask the king.
+
+#### Statuses
+
+| Status    | Meaning                                                |
+|-----------|--------------------------------------------------------|
+| NEEDS YOU | a permission request waits                             |
+| WORKING   | running a turn; the card shows the latest tool call    |
+| DONE      | a turn finished while the shell was out of view        |
+| FAILED    | the last turn had an error                             |
+| STOPPED   | the last turn ended early (cancelled, max tokens, ...) |
+| READY     | idle                                                   |
+| STARTING  | the agent is still starting up                         |
+| EXITED    | the agent process is gone                              |
+
+These statuses are a session's, not a story's. The store calls a session
+with a pending permission request `blocked` (NEEDS YOU on the card). A
+rat-kingdom run is `blocked` when its agent called the `block` tool, and
+its card can then show READY or DONE.
+
+#### Compact cards
+
+By default each card is one line: the status, the project, the title, the
+current tool call and the clock. A card opens up only when it needs you. A
+pending permission shows its buttons, and a failure shows its error:
+
+```
+  ◆ NEEDS YOU  api  Refactor auth middleware                                 0s
+               ▌ ⚠ edit: Edit src/auth/middleware.ts
+               ▌  Allow   Always Allow   Reject   Show
+  ◒ WORKING    foo  Fix flaky integration t…  ↳ Run npm test -- --gre…    1m03s
+  ● DONE       api  Refactor auth middleware                            12m ago
+```
+
+Set `rat-kingdom-agent-view-compact` to nil for full cards, with details
+and buttons. Set it to `auto` to make the cards compact only when the full
+cards do not fit the window. Press `v` in the view to switch.
+
+#### Card layout
+
+Two options lay out the first line of a card. Each one lists the parts for
+the left side and the parts for the right side:
+
+```elisp
+(setq rat-kingdom-agent-view-card-header-format   ; full cards
+      '(:left (status project title) :right (agent clock)))
+(setq rat-kingdom-agent-view-card-compact-format  ; compact cards
+      '(:left (status project title activity) :right (clock)))
+```
+
+These are the defaults. The parts are:
+
+| Part       | Shows                                                        |
+|------------|--------------------------------------------------------------|
+| `status`   | the status pill                                              |
+| `project`  | the project the session works in                             |
+| `title`    | the session title, a button that opens the session           |
+| `activity` | the tool call a working session runs                         |
+| `agent`    | the agent's name                                             |
+| `dir`      | the session's directory, shortened                           |
+| `clock`    | how long the turn has run, or how long ago it ended          |
+
+The view leaves out a part that has nothing to show. The right side keeps
+its full width. `title` and `activity` share the width that is left, and
+the view cuts them to fit. The view cuts a project name at
+`rat-kingdom-agent-view-project-max-width` columns (24). When `project`
+comes before `title`, the view pads it, so that the titles line up.
+
+The project of a session in a rat-kingdom worktree
+(`.../rat-kingdom/worktrees/<repo>/<id>`) is `<repo>`. Otherwise it is the
+name of the top of the session's Git work tree, or else the name of its
+directory. Its face is `rat-kingdom-agent-view-project`.
+
+To show the directory in place of the project:
+
+```elisp
+(setq rat-kingdom-agent-view-card-header-format
+      '(:left (status title) :right (agent dir clock))
+      rat-kingdom-agent-view-card-compact-format
+      '(:left (status title activity) :right (dir clock)))
+```
+
+`rat-kingdom-agent-view-card-parts` maps each part to a function. The
+function gets the session and its status, and returns a string, or nil to
+leave the part out. Give the string a face with `propertize`. This part
+shows the session's model:
+
+```elisp
+(defun my-agent-view-model (session _status)
+  (when-let* ((model (rat-kingdom-agent-view-session-model session)))
+    (propertize model 'face 'rat-kingdom-agent-view-meta)))
+
+(add-to-list 'rat-kingdom-agent-view-card-parts
+             '(model . my-agent-view-model))
+(setq rat-kingdom-agent-view-card-compact-format
+      '(:left (status project title activity) :right (model clock)))
+```
+
+The functions run on each redraw, which is once a second while a clock
+runs, so keep them fast. The view cuts only `title` and `activity` to fit,
+so keep other parts short. `rat-kingdom-agent-view-card-width` holds the
+width of the card that the view draws. To draw a built-in part in a
+different way, put an entry for it in front:
+`(add-to-list 'rat-kingdom-agent-view-card-parts '(title . my-title))`.
+
+#### Options
+
+| Option                                        | Default            | Purpose                                 |
+|-----------------------------------------------|--------------------|-----------------------------------------|
+| `rat-kingdom-agent-view-display-buffer-action`| right side window  | where the view appears                  |
+| `rat-kingdom-agent-view-open-action`          | `pop-to-buffer`    | how the view opens a session            |
+| `rat-kingdom-agent-view-order`                | `stable`           | `attention` puts waiting sessions first |
+| `rat-kingdom-agent-view-compact`              | `t`                | one-line cards: `t`, nil or `auto`      |
+| `rat-kingdom-agent-view-card-header-format`   | see above          | first line of a full card               |
+| `rat-kingdom-agent-view-card-compact-format`  | see above          | line of a compact card                  |
+| `rat-kingdom-agent-view-card-parts`           | built-ins          | functions that draw the parts           |
+| `rat-kingdom-agent-view-project-max-width`    | 24                 | widest a project name grows             |
+| `rat-kingdom-agent-view-max-width`            | 100                | widest a card grows                     |
+| `rat-kingdom-agent-view-confirm-kill`         | `t`                | ask before the view kills a session     |
+
+All colours are faces in the group `rat-kingdom-agent-view`
+(`M-x customize-group RET rat-kingdom-agent-view`).
+
 ### Epics
 
 **Plan.** The king proposes the epic's stories and their dependencies,
@@ -773,7 +986,7 @@ without `:push-guard`. For example, in `.rk/config.eld`:
 Emacs 29.1 or later, built with SQLite support, Git, and br (Rust Beads)
 for tasks. rat-kingdom requires the package
 [vui](https://github.com/d12frosted/vui.el) 1.4.0 or later, from MELPA.
-Starting an agent needs agent-shell. The epic plan surface and the story
+Starting an agent and the agent view need agent-shell. The epic plan surface and the story
 board need [a2ui](https://github.com/chazu/a2ui.el), which
 is optional.
 
@@ -887,7 +1100,10 @@ Reloading only works if no default lives in a `defvar`'s initial value, since
 - Keep `defvar` for state that must survive a reload: live runs, grants,
   timers, the open space, and registries filled by `-define` calls, which
   replace an entry of the same name.
-- Add a new file to `rat-kingdom--files` in rat-kingdom.el.
+- Add a new file to `rat-kingdom--files` in rat-kingdom.el. If
+  rat-kingdom.el does not load the file, also add it to
+  `rat-kingdom--optional-files`: a reload then loads it again only if its
+  feature is loaded. The agent view's two files are optional in this way.
 
 The king's instructions list its tools from the tools defined for the role
 `king`, through `{tools}` in `rat-kingdom-king-instructions`. So a new king
