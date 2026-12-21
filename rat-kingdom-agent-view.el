@@ -101,9 +101,14 @@ See `display-buffer' for the format."
 (defcustom rat-kingdom-agent-view-order 'stable
   "How cards are ordered.
 `stable' keeps creation order, so a card never moves under you.
-`attention' puts sessions waiting on you first, then working ones."
+`attention' puts sessions waiting on you first, then working ones.
+`role' puts the rat-kingdom king first, then consuls, then the
+foremen and workers of each repository, a repository at a time, and
+last the sessions that rat-kingdom does not run.  Cards in one group
+keep creation order."
   :type '(choice (const :tag "Creation order" stable)
-                 (const :tag "Needs attention first" attention)))
+                 (const :tag "Needs attention first" attention)
+                 (const :tag "By rat-kingdom role" role)))
 
 (defcustom rat-kingdom-agent-view-compact t
   "Whether cards are drawn on one line each.
@@ -837,15 +842,43 @@ FORMAT is as `rat-kingdom-agent-view-card-header-format' describes."
     (stopped . 5) (ready . 6) (exited . 7))
   "Sort rank of each status under the `attention' order.")
 
+(defun rat-kingdom-agent-view--role-key (session)
+  "Return the sort key of SESSION under the `role' order.
+The key is (GROUP REPO RANK).  GROUP is 0 for the king, 1 for a
+consul, 2 for a foreman or a worker, and 3 for a session that is no
+rat-kingdom run.  REPO is the run's repository, so that the runs of
+one repository come together.  RANK puts a foreman before the
+workers of its repository."
+  (let ((run (rat-kingdom-agent-view-run session)))
+    (pcase (plist-get run :role)
+      ('king '(0 "" 0))
+      ('consul '(1 "" 0))
+      ('nil '(3 "" 0))
+      (role (list 2 (or (plist-get run :repo) "")
+                  (if (eq role 'foreman) 0 1))))))
+
+(defun rat-kingdom-agent-view--role-key< (a b)
+  "Return non-nil when the role key A sorts before the role key B."
+  (or (< (nth 0 a) (nth 0 b))
+      (and (= (nth 0 a) (nth 0 b))
+           (or (string< (nth 1 a) (nth 1 b))
+               (and (string= (nth 1 a) (nth 1 b))
+                    (< (nth 2 a) (nth 2 b)))))))
+
 (defun rat-kingdom-agent-view--ordered-sessions ()
-  "Return the sessions in the order `rat-kingdom-agent-view-order' asks for."
+  "Return the sessions in the order `rat-kingdom-agent-view-order' asks for.
+Sorting is stable, so cards that sort the same keep creation order."
   (let ((sessions (rat-kingdom-agent-view-store-sessions)))
-    (if (eq rat-kingdom-agent-view-order 'attention)
-        (seq-sort-by (lambda (s)
-                       (alist-get (rat-kingdom-agent-view-session-status s)
-                                  rat-kingdom-agent-view--attention-rank))
-                     #'< sessions)
-      sessions)))
+    (pcase rat-kingdom-agent-view-order
+      ('attention
+       (seq-sort-by (lambda (s)
+                      (alist-get (rat-kingdom-agent-view-session-status s)
+                                 rat-kingdom-agent-view--attention-rank))
+                    #'< sessions))
+      ('role
+       (seq-sort-by #'rat-kingdom-agent-view--role-key
+                    #'rat-kingdom-agent-view--role-key< sessions))
+      (_ sessions))))
 
 ;;;; Card actions
 ;;
