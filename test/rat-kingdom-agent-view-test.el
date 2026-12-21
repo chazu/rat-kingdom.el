@@ -571,5 +571,155 @@ Return non-nil if it matched."
                                                :phase "wait" :step "review"))
          (should (rat-kingdom-agent-view-test--wait-for "review  run blocked")))))))
 
+;;;; Card actions on runs
+
+(defun rat-kingdom-agent-view-test--key (shell key)
+  "Call the command KEY is bound to on SHELL's card."
+  (funcall (keymap-lookup (rat-kingdom-agent-view--card-map shell) key)))
+
+(defmacro rat-kingdom-agent-view-test--with-actions (vars &rest body)
+  "Run BODY with VARS (PROMPTS CALLS) bound to what the actions did.
+y-or-n-p says yes and pushes its prompt on PROMPTS.  agent-shell-restart
+and the rat-kingdom commands the actions call push a list of their name
+and arguments on CALLS instead of running."
+  (declare (indent 1))
+  (let ((prompts (car vars)) (calls (cadr vars)))
+    `(let ((,prompts nil) (,calls nil))
+       (cl-letf (((symbol-function 'y-or-n-p)
+                  (lambda (prompt) (push prompt ,prompts) t))
+                 ((symbol-function 'agent-shell-restart)
+                  (lambda (&rest args) (push (cons 'restart args) ,calls)))
+                 ((symbol-function 'rat-kingdom-king-restart)
+                  (lambda () (push '(king-restart) ,calls)))
+                 ((symbol-function 'rat-kingdom-consul-dismiss)
+                  (lambda (&rest args) (push (cons 'dismiss args) ,calls)))
+                 ((symbol-function 'rat-kingdom-foreman-stop)
+                  (lambda (_space epic) (push (list 'foreman-stop epic) ,calls)
+                    "Stopped"))
+                 ((symbol-function 'rat-kingdom-board-show-story)
+                  (lambda (_space id) (push (list 'story id) ,calls)))
+                 ((symbol-function 'rat-kingdom-board)
+                  (lambda (repo) (push (list 'board repo) ,calls))))
+         ,@body))))
+
+(ert-deftest rat-kingdom-agent-view-test-kill-stops-a-worker ()
+  ;; k on a worker's card asks, naming the story, and stops the run
+  ;; through rat-kingdom: the run is stopped, not exited.
+  (rat-kingdom-agent-view-test--with-runs (space shell)
+    (rat-kingdom-agent-view-test--mark shell "S-3a9c.1")
+    (rat-kingdom-run-update space "S-3a9c.1" :state "working")
+    (rat-kingdom-agent-view-test--with-actions (prompts calls)
+      (rat-kingdom-agent-view-test--key shell "k")
+      (should (string-match-p "S-3a9c" (car prompts)))
+      (should (equal (plist-get (rat-kingdom-run-get space "S-3a9c.1") :state)
+                     "stopped"))
+      (should-not calls))))
+
+(ert-deftest rat-kingdom-agent-view-test-restart-refuses-a-worker ()
+  (rat-kingdom-agent-view-test--with-runs (space shell)
+    (rat-kingdom-agent-view-test--mark shell "S-3a9c.1")
+    (rat-kingdom-run-update space "S-3a9c.1" :state "working")
+    (rat-kingdom-agent-view-test--with-actions (_prompts calls)
+      (should-error (rat-kingdom-agent-view-test--key shell "R")
+                    :type 'user-error)
+      (should-not calls)
+      (should (buffer-live-p shell))
+      (should (equal (plist-get (rat-kingdom-run-get space "S-3a9c.1") :state)
+                     "working")))))
+
+(ert-deftest rat-kingdom-agent-view-test-king-actions ()
+  ;; k on the king's card refuses; R restarts the king in place.
+  (rat-kingdom-agent-view-test--with-runs (space shell)
+    (rat-kingdom-agent-view-test--mark shell "king")
+    (rat-kingdom-run-update space "king" :state "working")
+    (rat-kingdom-agent-view-test--with-actions (prompts calls)
+      (should-error (rat-kingdom-agent-view-test--key shell "k")
+                    :type 'user-error)
+      (should-not prompts)
+      (should (buffer-live-p shell))
+      (should (equal (plist-get (rat-kingdom-run-get space "king") :state)
+                     "working"))
+      (rat-kingdom-agent-view-test--key shell "R")
+      (should (equal calls '((king-restart))))
+      ;; The king has no story; its board shows all repositories.
+      (should-error (rat-kingdom-agent-view-test--key shell "S")
+                    :type 'user-error)
+      (rat-kingdom-agent-view-test--key shell "b")
+      (should (equal (car calls) '(board all))))))
+
+(ert-deftest rat-kingdom-agent-view-test-consul-and-foreman-kill ()
+  (rat-kingdom-agent-view-test--with-runs (space shell)
+    (rat-kingdom-agent-view-test--with-actions (prompts calls)
+      (rat-kingdom-agent-view-test--mark shell "C-5c1e")
+      (rat-kingdom-agent-view-test--key shell "k")
+      (should (string-match-p "Dismiss the consul Scamper-5c1e" (car prompts)))
+      (should (equal calls '((dismiss "C-5c1e"))))
+      (should-error (rat-kingdom-agent-view-test--key shell "R")
+                    :type 'user-error)
+      (rat-kingdom-agent-view-test--mark shell "F-T-1")
+      (rat-kingdom-run-update space "F-T-1" :state "working")
+      (rat-kingdom-agent-view-test--key shell "k")
+      (should (string-match-p "foreman Whiskers-T-1 of the epic T-1"
+                              (car prompts)))
+      (should (equal (car calls) '(foreman-stop "T-1")))
+      (should-error (rat-kingdom-agent-view-test--key shell "R")
+                    :type 'user-error)
+      (should (= (length calls) 2))
+      (should (buffer-live-p shell)))))
+
+(ert-deftest rat-kingdom-agent-view-test-story-and-board-keys ()
+  (rat-kingdom-agent-view-test--with-runs (_space shell)
+    (rat-kingdom-agent-view-test--with-actions (_prompts calls)
+      ;; A plain session has neither.
+      (should-error (rat-kingdom-agent-view-test--key shell "S")
+                    :type 'user-error)
+      (should-error (rat-kingdom-agent-view-test--key shell "b")
+                    :type 'user-error)
+      (rat-kingdom-agent-view-test--mark shell "S-3a9c.1")
+      (rat-kingdom-agent-view-test--key shell "S")
+      (should (equal (car calls) '(story "S-3a9c")))
+      (rat-kingdom-agent-view-test--key shell "b")
+      (should (equal (car calls) '(board "demo"))))))
+
+(ert-deftest rat-kingdom-agent-view-test-plain-kill-and-restart ()
+  ;; A plain session still restarts and is still killed.
+  (rat-kingdom-agent-view-test--with-runs (_space shell)
+    (rat-kingdom-agent-view-test--with-actions (prompts calls)
+      (rat-kingdom-agent-view-test--key shell "R")
+      (should (string-match-p "clear its conversation" (car prompts)))
+      (should (equal calls '((restart))))
+      (let ((rat-kingdom-agent-view-confirm-kill t))
+        (rat-kingdom-agent-view-test--key shell "k"))
+      (should (string-match-p "\\`Kill " (car prompts)))
+      (should-not (buffer-live-p shell)))))
+
+(defun rat-kingdom-agent-view-test--buttons ()
+  "Render the dashboard with full cards and return the card's button line."
+  (let ((rat-kingdom-agent-view-compact nil))
+    (seq-find (lambda (line) (string-match-p "^ +Open " line))
+              (split-string (rat-kingdom-agent-view-test--render-text)
+                            "\n" t))))
+
+(ert-deftest rat-kingdom-agent-view-test-run-buttons ()
+  ;; The buttons follow the keys.
+  (rat-kingdom-agent-view-test--with-runs (_space shell)
+    (should (string-match-p "Open +Restart +Kill"
+                            (rat-kingdom-agent-view-test--buttons)))
+    (rat-kingdom-agent-view-test--mark shell "S-3a9c.1")
+    (let ((line (rat-kingdom-agent-view-test--buttons)))
+      (should (string-match-p "Open +Story +Board +Stop" line))
+      (should-not (string-match-p "Kill\\|Restart" line)))
+    (rat-kingdom-agent-view-test--mark shell "C-5c1e")
+    (let ((line (rat-kingdom-agent-view-test--buttons)))
+      (should (string-match-p "Open +Board +Dismiss" line))
+      (should-not (string-match-p "Kill\\|Restart\\|Story" line)))
+    (rat-kingdom-agent-view-test--mark shell "F-T-1")
+    (should (string-match-p "Open +Board +Stop *\\'"
+                            (rat-kingdom-agent-view-test--buttons)))
+    (rat-kingdom-agent-view-test--mark shell "king")
+    (let ((line (rat-kingdom-agent-view-test--buttons)))
+      (should (string-match-p "Open +Restart +Board *\\'" line))
+      (should-not (string-match-p "Kill\\|Stop" line)))))
+
 (provide 'rat-kingdom-agent-view-test)
 ;;; rat-kingdom-agent-view-test.el ends here

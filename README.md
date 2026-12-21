@@ -430,6 +430,8 @@ again from the live shells.
 | `i`        | interrupt the running turn         |
 | `k`        | kill the session                   |
 | `R`        | restart with a fresh conversation  |
+| `S`        | show a worker's story              |
+| `b`        | open the story board of the run    |
 | `m` / `M`  | set session mode / model           |
 | `t`        | view ACP traffic                   |
 
@@ -446,11 +448,23 @@ again from the live shells.
 
 You can also click every button with the mouse.
 
-Be careful with `k` and `R` on a rat's card. If you kill a rat's shell,
-rat-kingdom records its run as `exited`, a lost worker. `R` starts a new
-conversation, and drops the session id that rat-kingdom resumes the rat
-from after a restart. To stop a story, use `M-x rat-kingdom-cancel-story`
-or ask the king.
+On the card of a rat-kingdom run, `k` and `R` go through rat-kingdom,
+because a plain kill or restart would harm the run. A killed buffer
+records the run as `exited`, a lost worker, and a fresh conversation
+drops the session id that rat-kingdom resumes the run from.
+
+| Card     | `k`                                     | `R`                           |
+|----------|-----------------------------------------|-------------------------------|
+| worker   | asks, then stops the run (`stopped`)    | refused                       |
+| foreman  | asks, then stops it as `foreman_stop`   | refused                       |
+| consul   | asks, then dismisses it as `consul_dismiss` | refused                   |
+| king     | refused                                 | `rat-kingdom-king-restart`    |
+
+`S` shows a worker's story as `story_show` does. `b` opens the story board
+for the run's repository (all repositories on the king's card). The card's
+buttons offer the same actions: Stop or Dismiss in place of Kill, and no
+Restart except on the king's card. To end a story for good, use
+`M-x rat-kingdom-cancel-story` or ask the king.
 
 #### Statuses
 

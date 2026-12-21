@@ -24,9 +24,13 @@
 ;;   M-x rat-kingdom-agent-view
 ;;
 ;; Keys on a card: RET open, a allow, A always allow, r reject,
-;; i interrupt, k kill, R restart.  Anywhere: n/p next/previous card,
-;; N next card waiting on you, c new agent, v compact/full, g refresh,
-;; q quit, ? help.  Every button is clickable.
+;; i interrupt, k kill, R restart, S story, b board.  On the card of a
+;; rat-kingdom run, k and R go through rat-kingdom: k stops a worker or
+;; a foreman, dismisses a consul, and refuses the king; R restarts the
+;; king in place and refuses any other run.  Anywhere: n/p
+;; next/previous card, N next card waiting on you, c new agent,
+;; v compact/full, g refresh, q quit, ? help.  Every button is
+;; clickable.
 ;;
 ;; Cards are compact by default: one line each, opening up only for a
 ;; pending permission or a failure.  See `rat-kingdom-agent-view-compact'.
@@ -66,6 +70,15 @@
 (declare-function agent-shell-jump-to-latest-permission-button-row
                   "agent-shell")
 (declare-function rat-kingdom-buffer-run "rat-kingdom")
+(declare-function rat-kingdom-king-restart "rat-kingdom")
+(declare-function rat-kingdom-board "rat-kingdom-board")
+(declare-function rat-kingdom-board-show-story "rat-kingdom-board")
+(declare-function rat-kingdom-consul-dismiss "rat-kingdom-consul")
+(declare-function rat-kingdom-foreman-stop "rat-kingdom-foreman")
+(declare-function rat-kingdom-reaction-run "rat-kingdom-reaction")
+(declare-function rat-kingdom-run-get "rat-kingdom-run")
+(declare-function rat-kingdom-run-stop "rat-kingdom-run")
+(declare-function rat-kingdom-space-default "rat-kingdom-space")
 (defvar agent-shell-cwd-function)
 (defvar rat-kingdom-run-buffer-id)
 (defvar rat-kingdom-space-change-functions)
@@ -876,20 +889,106 @@ FORMAT is as `rat-kingdom-agent-view-card-header-format' describes."
   (with-current-buffer buffer (agent-shell-interrupt t)))
 
 (defun rat-kingdom-agent-view--kill (buffer)
-  "Kill shell BUFFER.
-Ask first when `rat-kingdom-agent-view-confirm-kill' is non-nil."
+  "Kill shell BUFFER, or stop the rat-kingdom run that works in it.
+A run is stopped through rat-kingdom, as
+`rat-kingdom-agent-view--stop-run' says, since killing its buffer
+would record the run as exited, a lost worker.  A plain session's
+buffer is killed; ask first when `rat-kingdom-agent-view-confirm-kill'
+is non-nil."
   (rat-kingdom-agent-view--check-live buffer)
-  (when (or (not rat-kingdom-agent-view-confirm-kill)
-            (y-or-n-p (format "Kill %s? " (buffer-name buffer))))
-    (let ((kill-buffer-query-functions nil))
-      (kill-buffer buffer))))
+  (if-let* ((run (rat-kingdom-agent-view--read-run buffer)))
+      (rat-kingdom-agent-view--stop-run run)
+    (when (or (not rat-kingdom-agent-view-confirm-kill)
+              (y-or-n-p (format "Kill %s? " (buffer-name buffer))))
+      (let ((kill-buffer-query-functions nil))
+        (kill-buffer buffer)))))
 
 (defun rat-kingdom-agent-view--restart (buffer)
-  "Restart the agent in BUFFER with a fresh conversation."
+  "Restart the agent in BUFFER with a fresh conversation.
+The king is restarted in place instead, with
+`rat-kingdom-king-restart', which keeps its conversation.  Any other
+rat-kingdom run is refused: a fresh conversation would lose the
+session that rat-kingdom resumes the run from."
   (rat-kingdom-agent-view--check-live buffer)
-  (when (y-or-n-p (format "Restart %s and clear its conversation? "
-                          (buffer-name buffer)))
-    (with-current-buffer buffer (agent-shell-restart))))
+  (if-let* ((run (rat-kingdom-agent-view--read-run buffer)))
+      (if (eq (plist-get run :role) 'king)
+          (rat-kingdom-king-restart)
+        (user-error "%s is a rat-kingdom run: a restart would start a \
+fresh conversation and lose the session rat-kingdom resumes it from"
+                    (or (rat-kingdom-agent-view--run-title run)
+                        (plist-get run :id))))
+    (when (y-or-n-p (format "Restart %s and clear its conversation? "
+                            (buffer-name buffer)))
+      (with-current-buffer buffer (agent-shell-restart)))))
+
+;;;; Run actions
+;;
+;; What `k', `S' and `b' do on the card of a rat-kingdom run.  RUN is
+;; what `rat-kingdom-buffer-run' returns.
+
+(defun rat-kingdom-agent-view--run-stop-label (run)
+  "Return the label of the button that stops RUN, or nil if none does."
+  (pcase (plist-get run :role)
+    ((or 'rat 'researcher 'foreman) "Stop")
+    ('consul "Dismiss")))
+
+(defun rat-kingdom-agent-view--reactions (space)
+  "Fire the reactions of SPACE when rat-kingdom is on."
+  (when (bound-and-true-p rat-kingdom-mode)
+    (rat-kingdom-reaction-run space)))
+
+(defun rat-kingdom-agent-view--stop-run (run)
+  "Stop RUN through rat-kingdom, after asking.
+A worker is stopped with `rat-kingdom-run-stop', so its run is
+stopped, not exited.  A consul is dismissed as `consul_dismiss' does,
+and a foreman stopped as `foreman_stop' does.  The king is refused."
+  (let ((space (rat-kingdom-space-default))
+        (id (plist-get run :id))
+        (name (or (plist-get run :name) (plist-get run :id))))
+    (pcase (plist-get run :role)
+      ((or 'rat 'researcher)
+       (when (y-or-n-p (format "Stop the worker %s of the story %s%s? "
+                               name (plist-get run :story)
+                               (if-let* ((title (plist-get run :title)))
+                                   (format " (%s)" title)
+                                 "")))
+         (rat-kingdom-run-stop space id)
+         (rat-kingdom-agent-view--reactions space)
+         (message "Stopped the worker %s of the story %s"
+                  name (plist-get run :story))))
+      ('consul
+       (when (y-or-n-p (format "Dismiss the consul %s? " name))
+         (rat-kingdom-consul-dismiss id)))
+      ('foreman
+       (let ((epic (or (plist-get (rat-kingdom-run-get space id) :epic)
+                       (user-error "The foreman %s has no epic" name))))
+         (when (y-or-n-p (format "Stop the foreman %s of the epic %s? "
+                                 name epic))
+           (let ((answer (rat-kingdom-foreman-stop space epic)))
+             (rat-kingdom-agent-view--reactions space)
+             (message "%s" answer)))))
+      ('king
+       (user-error "The king is not killed from here; R restarts it in \
+place, and M-x rat-kingdom-king with a prefix starts a new session"))
+      (role (user-error "No stop for a rat-kingdom run of the role %s"
+                        role)))))
+
+(defun rat-kingdom-agent-view--show-story (buffer)
+  "Show the story of the run in BUFFER, as `story_show' does."
+  (rat-kingdom-agent-view--check-live buffer)
+  (let ((story (plist-get (rat-kingdom-agent-view--read-run buffer) :story)))
+    (unless story
+      (user-error "This card has no story"))
+    (rat-kingdom-board-show-story (rat-kingdom-space-default) story)))
+
+(defun rat-kingdom-agent-view--board (buffer)
+  "Open the story board for the repository of the run in BUFFER.
+The king's card, which has no repository, opens it for all of them."
+  (rat-kingdom-agent-view--check-live buffer)
+  (let ((run (rat-kingdom-agent-view--read-run buffer)))
+    (unless run
+      (user-error "This session is no rat-kingdom run"))
+    (rat-kingdom-board (or (plist-get run :repo) 'all))))
 
 (defun rat-kingdom-agent-view--action-face (kind)
   "Return the button face for permission action KIND."
@@ -962,6 +1061,10 @@ FACE defaults to `rat-kingdom-agent-view-button'; HELP is its tooltip."
                           (rat-kingdom-agent-view--kill buffer)))
     (keymap-set map "R" (lambda () (interactive)
                           (rat-kingdom-agent-view--restart buffer)))
+    (keymap-set map "S" (lambda () (interactive)
+                          (rat-kingdom-agent-view--show-story buffer)))
+    (keymap-set map "b" (lambda () (interactive)
+                          (rat-kingdom-agent-view--board buffer)))
     (keymap-set map "m" (lambda () (interactive)
                           (rat-kingdom-agent-view--check-live buffer)
                           (with-current-buffer buffer
@@ -1056,8 +1159,15 @@ The line is cut to WIDTH columns."
                      nil "Open the shell at this request"))))))))
 
 (defun rat-kingdom-agent-view--render-actions (session status)
-  "Return the action buttons for SESSION in STATUS."
-  (let ((buffer (rat-kingdom-agent-view-session-buffer session)))
+  "Return the action buttons for SESSION in STATUS.
+The card of a rat-kingdom run shows only what is safe for a run: the
+king restarts in place and is not killed, another run has no Restart,
+Stop or Dismiss takes the place of Kill, and Story and Board show the
+run's story and its repository's story board."
+  (let* ((buffer (rat-kingdom-agent-view-session-buffer session))
+         (run (rat-kingdom-agent-view-run session))
+         (role (plist-get run :role))
+         (stop (rat-kingdom-agent-view--run-stop-label run)))
     (apply #'vui-hstack
            :spacing 1
            (delq nil
@@ -1068,12 +1178,31 @@ The line is cut to WIDTH columns."
                     (rat-kingdom-agent-view--button
                      "Interrupt"
                      (lambda () (rat-kingdom-agent-view--interrupt buffer))))
-                  (when (memq status '(exited failed stopped ready done))
+                  (when (and (memq status '(exited failed stopped ready done))
+                             (or (null run) (eq role 'king)))
                     (rat-kingdom-agent-view--button
                      "Restart"
-                     (lambda () (rat-kingdom-agent-view--restart buffer))))
-                  (rat-kingdom-agent-view--button
-                   "Kill" (lambda () (rat-kingdom-agent-view--kill buffer))))))))
+                     (lambda () (rat-kingdom-agent-view--restart buffer))
+                     nil (and run "Restart the king's session in place")))
+                  (when (plist-get run :story)
+                    (rat-kingdom-agent-view--button
+                     "Story"
+                     (lambda () (rat-kingdom-agent-view--show-story buffer))
+                     nil "Show the story, as story_show does"))
+                  (when run
+                    (rat-kingdom-agent-view--button
+                     "Board"
+                     (lambda () (rat-kingdom-agent-view--board buffer))
+                     nil "Open the story board of the repository"))
+                  (cond
+                   ((null run)
+                    (rat-kingdom-agent-view--button
+                     "Kill" (lambda () (rat-kingdom-agent-view--kill buffer))))
+                   (stop
+                    (rat-kingdom-agent-view--button
+                     stop
+                     (lambda () (rat-kingdom-agent-view--kill buffer))
+                     nil "Stop the run through rat-kingdom"))))))))
 
 (defun rat-kingdom-agent-view--render-card (session width)
   "Return the card for SESSION, WIDTH wide."
@@ -1400,8 +1529,17 @@ Each card is one session.  With point on a card:
   i        interrupt the running turn
   k        kill the session
   R        restart with a fresh conversation
+  S        show the story of a rat-kingdom worker
+  b        open the story board of a rat-kingdom run's repository
   m, M     set session mode, model
   t        view ACP traffic
+
+On the card of a rat-kingdom run, k and R go through rat-kingdom.
+k stops a worker with `rat-kingdom-run-stop' or a foreman as
+`rat-kingdom-foreman-stop' does, dismisses a consul as
+`rat-kingdom-consul-dismiss' does, and refuses the king.  R restarts
+the king in place with `rat-kingdom-king-restart', and refuses any
+other run, whose session rat-kingdom resumes.
 
 Anywhere:
 
