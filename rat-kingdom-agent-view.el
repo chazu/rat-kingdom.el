@@ -1124,6 +1124,7 @@ That is the directory of the session at point, if any, else
          (buffer-local-value 'default-directory buffer)
        default-directory))))
 
+;;;###autoload
 (defun rat-kingdom-agent-view-new (directory)
   "Start a new agent-shell session in DIRECTORY.
 Interactively, prompt for it, offering the directory of the session
@@ -1140,6 +1141,10 @@ directory."
      (list (read-directory-name
             "Start agent in: "
             (rat-kingdom-agent-view--new-directory-default) nil t))))
+  ;; Run through its autoload, this command may come before agent-shell
+  ;; is loaded, and `agent-shell-buffers' has no autoload.
+  (unless (fboundp 'agent-shell-buffers)
+    (require 'agent-shell))
   (let* ((directory (file-name-as-directory (expand-file-name directory)))
          (cwd (lambda () directory))
          (existing (agent-shell-buffers))
@@ -1211,6 +1216,7 @@ Anywhere:
   (setq-local truncate-lines t)
   (setq-local cursor-in-non-selected-windows nil))
 
+;;;###autoload
 (defun rat-kingdom-agent-view ()
   "Show the dashboard of agent-shell sessions."
   (interactive)
