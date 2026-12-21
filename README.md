@@ -771,8 +771,10 @@ without `:push-guard`. For example, in `.rk/config.eld`:
 ## Requirements
 
 Emacs 29.1 or later, built with SQLite support, Git, and br (Rust Beads)
-for tasks. Starting an agent needs agent-shell. The epic plan surface
-and the story board need [a2ui](https://github.com/chazu/a2ui.el), which
+for tasks. rat-kingdom requires the package
+[vui](https://github.com/d12frosted/vui.el) 1.4.0 or later, from MELPA.
+Starting an agent needs agent-shell. The epic plan surface and the story
+board need [a2ui](https://github.com/chazu/a2ui.el), which
 is optional.
 
 ## The tuplespace
@@ -847,10 +849,16 @@ with `native-comp-enable-subr-trampolines` set to nil, so that a test that
 stubs a primitive such as `call-process` needs no working native compiler.
 A new test file must require it too.
 
+rat-kingdom depends on [vui](https://github.com/d12frosted/vui.el), and
+Eldev gets it from MELPA (`melpa-unstable` in `Eldev`). MELPA Stable has
+only vui 1.4.0, which lacks upstream fix 6e22961 (the error boundary takes
+back hook writes). Use MELPA (unstable) as the source of vui until vui tags
+a newer release.
+
 The tests of the epic plan surface and the story board that draw them
 with the real a2ui are
-skipped unless a2ui and vui can be loaded. Name the directories that hold
-them, separated by colons:
+skipped unless a2ui can be loaded (Eldev gets vui, but a2ui is on no
+archive). Name the directories that hold a2ui and vui, separated by colons:
 
 ```sh
 RAT_KINGDOM_TEST_A2UI=~/.emacs.d/straight/build/a2ui:~/.emacs.d/straight/build/vui eldev test

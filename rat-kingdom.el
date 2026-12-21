@@ -6,7 +6,7 @@
 ;; Maintainer: Chaz Straney <chaz.straney@gmail.com>
 ;; URL: https://github.com/chazu/rat-kingdom.el
 ;; Version: 0.1.0
-;; Package-Requires: ((emacs "29.1"))
+;; Package-Requires: ((emacs "29.1") (vui "1.4.0"))
 ;; Keywords: tools, processes
 ;; SPDX-License-Identifier: GPL-3.0-or-later
 
