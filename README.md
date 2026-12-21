@@ -366,6 +366,29 @@ A card shows:
 When a session asks for permission, the card shows the request with its
 options as buttons. You can answer it without opening the shell.
 
+#### Run cards
+
+A session that rat-kingdom runs is a run: the king, a worker, a foreman
+or a consul. Its card says which run it is:
+
+- The title names the run: `King`, `S-3a9c · Pip-3a9c: Fix the parser`
+  for a worker, `Foreman Whiskers-T-1: Faster builds`, or
+  `Consul Scamper-5c1e: The release plan`.
+- The project is the run's repository.
+- The right side shows the workflow step of a worker's story, such as
+  `implement`.
+- The right side also shows the run's state when it says more than the
+  status pill. For example, `run blocked` shows on a worker whose agent is
+  READY but whose run called the `block` tool. A run that called `finish`
+  shows `run finished`.
+
+The view reads these facts from `rat-kingdom-buffer-run` each time it
+draws a card. The store keeps only what agent-shell says. The view follows
+the changes to runs, stories and epics in the space. When a run or its
+story changes, the view draws the cards again, at most every
+`rat-kingdom-agent-view-run-interval` seconds (0.5). No agent-shell event
+is needed. The cards of other sessions do not change.
+
 The cards update from agent-shell's own events, so a card changes when its
 agent does. Nothing polls. A timer draws the view again once a second, only
 to keep the clocks running.
@@ -443,9 +466,10 @@ or ask the king.
 | EXITED    | the agent process is gone                              |
 
 These statuses are a session's, not a story's. The store calls a session
-with a pending permission request `blocked` (NEEDS YOU on the card). A
-rat-kingdom run is `blocked` when its agent called the `block` tool, and
-its card can then show READY or DONE.
+with a pending permission request `waiting` (NEEDS YOU on the card). In
+rat-kingdom, `blocked` always means a run whose agent called the `block`
+tool. The card of such a run can show READY or DONE, with `run blocked`
+on its right side.
 
 #### Compact cards
 
@@ -472,9 +496,9 @@ the left side and the parts for the right side:
 
 ```elisp
 (setq rat-kingdom-agent-view-card-header-format   ; full cards
-      '(:left (status project title) :right (agent clock)))
+      '(:left (status project title) :right (step run-state agent clock)))
 (setq rat-kingdom-agent-view-card-compact-format  ; compact cards
-      '(:left (status project title activity) :right (clock)))
+      '(:left (status project title activity) :right (step run-state clock)))
 ```
 
 These are the defaults. The parts are:
@@ -488,6 +512,13 @@ These are the defaults. The parts are:
 | `agent`    | the agent's name                                             |
 | `dir`      | the session's directory, shortened                           |
 | `clock`    | how long the turn has run, or how long ago it ended          |
+| `role`     | a run's role: king, worker, researcher, foreman or consul    |
+| `story`    | the id of a worker's story                                   |
+| `step`     | the workflow step that a worker's story is in                |
+| `run-state`| a run's state, when it says more than the status pill        |
+
+The last four parts show nothing on the card of a session that is not a
+run. A part function gets the run from `rat-kingdom-agent-view-run`.
 
 The view leaves out a part that has nothing to show. The right side keeps
 its full width. `title` and `activity` share the width that is left, and
@@ -495,10 +526,9 @@ the view cuts them to fit. The view cuts a project name at
 `rat-kingdom-agent-view-project-max-width` columns (24). When `project`
 comes before `title`, the view pads it, so that the titles line up.
 
-The project of a session in a rat-kingdom worktree
-(`.../rat-kingdom/worktrees/<repo>/<id>`) is `<repo>`. Otherwise it is the
-name of the top of the session's Git work tree, or else the name of its
-directory. Its face is `rat-kingdom-agent-view-project`.
+The project of a run is its repository. The project of another session is
+the name of the top of the session's Git work tree, or else the name of
+its directory. Its face is `rat-kingdom-agent-view-project`.
 
 To show the directory in place of the project:
 
@@ -546,6 +576,7 @@ different way, put an entry for it in front:
 | `rat-kingdom-agent-view-project-max-width`    | 24                 | widest a project name grows             |
 | `rat-kingdom-agent-view-max-width`            | 100                | widest a card grows                     |
 | `rat-kingdom-agent-view-confirm-kill`         | `t`                | ask before the view kills a session     |
+| `rat-kingdom-agent-view-run-interval`         | 0.5                | fewest seconds between run redraws      |
 
 All colours are faces in the group `rat-kingdom-agent-view`
 (`M-x customize-group RET rat-kingdom-agent-view`).
