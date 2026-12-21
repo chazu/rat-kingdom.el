@@ -52,7 +52,11 @@ OVERRIDES is a plist of top-level keys."
              (with-current-buffer ,var
                (setq-local agent-shell--state ,(cadr binding))
                (make-pipe-process :name "fake-shell" :buffer ,var
-                                  :noquery t))
+                                  :noquery t)
+               ;; A fixed directory, so that the project on a card does
+               ;; not depend on the checkout the tests run in.  A long
+               ;; checkout name cuts the title on a 78-column card.
+               (setq default-directory "/nowhere/proj/"))
              (puthash ,var (rat-kingdom-agent-view--sync
                             (rat-kingdom-agent-view-session--create
                              :buffer ,var :created (cons 0 0)))
