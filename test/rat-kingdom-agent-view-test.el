@@ -4,14 +4,24 @@
 
 ;; Batch tests for the agent view, the dashboard built on vui.  vui is
 ;; a dependency of rat-kingdom, and Eldev gets it from MELPA, so these
-;; tests always run.  For now the file has one test, which shows that
-;; vui loads and renders under Eldev.
+;; tests always run.
+;;
+;; They run without agent-shell.  A fake shell is a buffer with a
+;; buffer-local `agent-shell--state' alist and a live pipe process; the
+;; helpers that make one are in rat-kingdom-agent-view-store-test.el.
 
 ;;; Code:
 
 (require 'ert)
 (require 'rat-kingdom-test-helper)
+(require 'cl-lib)
 (require 'vui)
+(require 'rat-kingdom-agent-view)
+(require 'rat-kingdom-agent-view-store-test)
+
+(defvar agent-shell--state)
+(defvar agent-shell-cwd-function)
+(defvar rat-kingdom-directory)
 
 (vui-defcomponent rat-kingdom-agent-view-test--greeting (name)
   "A component that greets NAME."
@@ -24,6 +34,382 @@
                 (current-buffer))
     (should (equal (buffer-substring-no-properties (point-min) (point-max))
                    "Hello, rat"))))
+
+;;;; Helpers
+
+(defun rat-kingdom-agent-view-test--state ()
+  "Return a fake agent-shell state alist."
+  (rat-kingdom-agent-view-store-test--state))
+
+(defun rat-kingdom-agent-view-test--emit (buffer event &rest data)
+  "Feed EVENT with DATA (a plist) to BUFFER's session."
+  (apply #'rat-kingdom-agent-view-store-test--emit buffer event data))
+
+(defmacro rat-kingdom-agent-view-test--with-shell (binding &rest body)
+  "Run BODY with (VAR STATE) BINDING bound to a tracked fake shell buffer."
+  (declare (indent 1))
+  `(rat-kingdom-agent-view-store-test--with-shell ,binding ,@body))
+
+(defun rat-kingdom-agent-view-test--session (buffer)
+  "Return the session tracked for BUFFER."
+  (rat-kingdom-agent-view-store-get buffer))
+
+(defun rat-kingdom-agent-view-test--render-buffer (fn)
+  "Render the dashboard into a scratch buffer and call FN there."
+  (let ((view (generate-new-buffer " *rat-kingdom-agent-view-test*")))
+    (unwind-protect
+        (with-current-buffer view
+          (rat-kingdom-agent-view-mode)
+          (vui-render (vui-component 'rat-kingdom-agent-view-dashboard) view)
+          (vui-flush-sync)
+          (funcall fn))
+      (kill-buffer view))))
+
+(defun rat-kingdom-agent-view-test--render-text ()
+  "Render the dashboard into a scratch buffer and return its text."
+  (rat-kingdom-agent-view-test--render-buffer
+   (lambda () (buffer-substring-no-properties (point-min) (point-max)))))
+
+(defun rat-kingdom-agent-view-test--working (shell cwd)
+  "Make SHELL's session work in CWD, running a tool."
+  (rat-kingdom-agent-view-test--emit shell 'input-submitted)
+  (rat-kingdom-agent-view-test--emit shell 'tool-call-update
+                                     :tool-call '((:title . "Run npm test")))
+  (setf (rat-kingdom-agent-view-session-cwd
+         (rat-kingdom-agent-view-test--session shell))
+        cwd))
+
+(defun rat-kingdom-agent-view-test--width ()
+  "Return the width cards are laid out to in a buffer with no window."
+  (with-temp-buffer (rat-kingdom-agent-view--width)))
+
+(defun rat-kingdom-agent-view-test--permission (shell &optional kind)
+  "Give SHELL a pending permission request with one Allow action.
+KIND, when non-nil, is the tool call's kind."
+  (with-current-buffer shell
+    (setf (alist-get :tool-calls agent-shell--state)
+          (list (cons "t1" (append
+                            (list (cons :title "Edit src/auth.ts"))
+                            (when kind (list (cons :kind kind)))
+                            (list (cons :permission-request-id 7)
+                                  (cons :permission-actions
+                                        (list '((:option . "Allow")
+                                                (:kind . "allow_once")
+                                                (:option-id . "allow")))))))))))
+
+;;;; Formatting
+
+(ert-deftest rat-kingdom-agent-view-test-formatting ()
+  (should (equal (rat-kingdom-agent-view--duration 252) "4m12s"))
+  (should (equal (rat-kingdom-agent-view--duration 7) "7s"))
+  (should (equal (rat-kingdom-agent-view--tokens 45200) "45.2k"))
+  (should (equal (rat-kingdom-agent-view--usage-text
+                  '((:context-used . 45200) (:context-size . 200000)
+                    (:cost-amount . 0.42)))
+                 "ctx 45.2k/200.0k (23%) · $0.42")))
+
+(ert-deftest rat-kingdom-agent-view-test-short-dir ()
+  (should (equal (rat-kingdom-agent-view--short-dir "~/dev/x" 20) "~/dev/x"))
+  (should (equal (rat-kingdom-agent-view--short-dir "~/dev/birnam/birnam" 16)
+                 "…/birnam/birnam"))
+  (should (equal (rat-kingdom-agent-view--short-dir "~/dev/birnam/birnam" 10)
+                 "…/birnam"))
+  (should (equal (rat-kingdom-agent-view--short-dir
+                  "~/dev/averyverylongname" 8)
+                 "…ongname"))
+  (should (equal (rat-kingdom-agent-view--short-dir nil 10) "")))
+
+;;;; Rendering
+
+(ert-deftest rat-kingdom-agent-view-test-render-dir ()
+  ;; The old layout, with the directory just left of the time, still works.
+  (rat-kingdom-agent-view-test--with-shell
+      (shell (rat-kingdom-agent-view-test--state))
+    (rat-kingdom-agent-view-test--emit shell 'input-submitted)
+    (setf (rat-kingdom-agent-view-session-cwd
+           (rat-kingdom-agent-view-test--session shell))
+          "~/w/proj")
+    (let ((rat-kingdom-agent-view-compact nil)
+          (rat-kingdom-agent-view-card-header-format
+           '(:left (status title) :right (agent dir clock))))
+      (should (string-match-p
+               "WORKING +Refactor auth middleware +Claude  ~/w/proj +[0-9]+s\n"
+               (rat-kingdom-agent-view-test--render-text))))
+    (let ((rat-kingdom-agent-view-compact t)
+          (rat-kingdom-agent-view-card-compact-format
+           '(:left (status title activity) :right (dir clock))))
+      (should (string-match-p
+               "WORKING +Refactor auth middleware +~/w/proj +[0-9]+s\n?\\'"
+               (rat-kingdom-agent-view-test--render-text))))))
+
+(ert-deftest rat-kingdom-agent-view-test-render ()
+  (rat-kingdom-agent-view-test--with-shell
+      (shell (rat-kingdom-agent-view-test--state))
+    (rat-kingdom-agent-view-test--emit shell 'input-submitted)
+    (rat-kingdom-agent-view-test--permission shell "edit")
+    (rat-kingdom-agent-view-test--emit shell 'permission-request
+                                       :tool-call-id "t1")
+    (let ((rat-kingdom-agent-view-compact nil))
+      (rat-kingdom-agent-view-test--render-buffer
+       (lambda ()
+         (let ((text (buffer-string)))
+           (should (string-match-p "NEEDS YOU" text))
+           (should (string-match-p "Refactor auth middleware" text))
+           (should (string-match-p "edit: Edit src/auth.ts" text))
+           (should (string-match-p " Allow " text))
+           (should (string-match-p "Opus 5.5" text)))
+         ;; The card is findable from anywhere on it.
+         (goto-char (point-min))
+         (search-forward "Opus 5.5")
+         (should (eq (rat-kingdom-agent-view--buffer-at-point) shell))
+         (goto-char (point-min))
+         (rat-kingdom-agent-view-next)
+         (should (eq (rat-kingdom-agent-view--buffer-at-point) shell)))))))
+
+(ert-deftest rat-kingdom-agent-view-test-compact ()
+  (rat-kingdom-agent-view-test--with-shell
+      (shell (rat-kingdom-agent-view-test--state))
+    (rat-kingdom-agent-view-test--emit shell 'input-submitted)
+    (rat-kingdom-agent-view-test--emit shell 'tool-call-update
+                                       :tool-call '((:title . "Run npm test")))
+    (let* ((rat-kingdom-agent-view-compact t)
+           (text (rat-kingdom-agent-view-test--render-text))
+           (lines (split-string text "\n" t)))
+      ;; One line for the working card: no header, meta line, buttons or
+      ;; footer.
+      (should (= (length lines) 1))
+      (should (string-match-p
+               "WORKING +[^ ]+ +Refactor auth middleware +↳ Run npm test"
+               text))
+      (should-not (string-match-p "Opus 5.5\\| Open \\|help" text)))
+    ;; A pending permission opens the card up.
+    (rat-kingdom-agent-view-test--permission shell)
+    (rat-kingdom-agent-view-test--emit shell 'permission-request
+                                       :tool-call-id "t1")
+    (let* ((rat-kingdom-agent-view-compact t)
+           (text (rat-kingdom-agent-view-test--render-text)))
+      (should (string-match-p "NEEDS YOU" text))
+      (should (string-match-p "Edit src/auth.ts" text))
+      (should (string-match-p " Allow " text)))))
+
+(ert-deftest rat-kingdom-agent-view-test-compact-auto-without-window ()
+  ;; With no window to measure, auto keeps the full cards.
+  (rat-kingdom-agent-view-test--with-shell
+      (shell (rat-kingdom-agent-view-test--state))
+    (let ((rat-kingdom-agent-view-compact 'auto))
+      (should (string-match-p "Opus 5.5"
+                              (rat-kingdom-agent-view-test--render-text))))))
+
+(ert-deftest rat-kingdom-agent-view-test-render-empty ()
+  (let ((rat-kingdom-agent-view--sessions (make-hash-table :test #'eq)))
+    (should (string-match-p "No agent sessions yet"
+                            (rat-kingdom-agent-view-test--render-text)))))
+
+;;;; New sessions
+
+(ert-deftest rat-kingdom-agent-view-test-new-starts-in-directory ()
+  ;; The shell starts in the chosen directory, and the new shell keeps
+  ;; it as its working directory rather than a wider project root.
+  (let* ((dir (file-name-as-directory
+               (make-temp-file "rat-kingdom-agent-view-new-" t)))
+         (old (generate-new-buffer " *old-shell*"))
+         (new (generate-new-buffer " *new-shell*"))
+         (shells (list old))
+         (agent-shell-cwd-function nil)
+         seen)
+    (unwind-protect
+        (cl-letf (((symbol-function 'agent-shell-buffers) (lambda () shells))
+                  ((symbol-function 'agent-shell-new-shell)
+                   (lambda ()
+                     (setq seen (list default-directory
+                                      (funcall agent-shell-cwd-function)))
+                     (push new shells))))
+          (rat-kingdom-agent-view-new dir)
+          (should (equal seen (list dir dir)))
+          (should (equal (funcall (buffer-local-value
+                                   'agent-shell-cwd-function new))
+                         dir))
+          (should-not (local-variable-p 'agent-shell-cwd-function old)))
+      (kill-buffer old)
+      (kill-buffer new)
+      (delete-directory dir))))
+
+(ert-deftest rat-kingdom-agent-view-test-new-directory-default ()
+  ;; The prompt offers the directory of the session at point.
+  (rat-kingdom-agent-view-test--with-shell
+      (shell (rat-kingdom-agent-view-test--state))
+    (with-current-buffer shell (setq default-directory "/tmp/proj/"))
+    (cl-letf (((symbol-function 'rat-kingdom-agent-view--buffer-at-point)
+               (lambda () shell)))
+      (should (equal (rat-kingdom-agent-view--new-directory-default)
+                     "/tmp/proj/")))
+    (let ((default-directory "/tmp/other/"))
+      (cl-letf (((symbol-function 'rat-kingdom-agent-view--buffer-at-point)
+                 #'ignore))
+        (should (equal (rat-kingdom-agent-view--new-directory-default)
+                       "/tmp/other/"))))))
+
+;;;; Card layout
+
+(ert-deftest rat-kingdom-agent-view-test-layout-default-order ()
+  ;; Status, then project, then title, in compact and full cards.
+  (rat-kingdom-agent-view-test--with-shell
+      (shell (rat-kingdom-agent-view-test--state))
+    (rat-kingdom-agent-view-test--working shell "/nowhere/myproj")
+    (dolist (compact '(t nil))
+      (let ((rat-kingdom-agent-view-compact compact))
+        (should (string-match-p
+                 "\\`  . WORKING +myproj  Refactor auth middleware "
+                 (rat-kingdom-agent-view-test--render-text)))))))
+
+(ert-deftest rat-kingdom-agent-view-test-layout-custom-order ()
+  (rat-kingdom-agent-view-test--with-shell
+      (shell (rat-kingdom-agent-view-test--state))
+    (rat-kingdom-agent-view-test--working shell "/nowhere/myproj")
+    (let ((rat-kingdom-agent-view-compact t)
+          (rat-kingdom-agent-view-card-compact-format
+           '(:left (title status) :right (project agent))))
+      (should (string-match-p
+               "\\` Refactor auth middleware   . WORKING +myproj  Claude\\'"
+               (string-trim-right (rat-kingdom-agent-view-test--render-text)))))))
+
+(ert-deftest rat-kingdom-agent-view-test-layout-custom-part ()
+  (rat-kingdom-agent-view-test--with-shell
+      (shell (rat-kingdom-agent-view-test--state))
+    (rat-kingdom-agent-view-test--working shell "/nowhere/myproj")
+    (let* ((branch "main")
+           (rat-kingdom-agent-view-compact t)
+           (rat-kingdom-agent-view-card-compact-format
+            '(:left (status branch title) :right (clock)))
+           (rat-kingdom-agent-view-card-parts
+            (cons (cons 'branch (lambda (_session status)
+                                  (when (eq status 'working) branch)))
+                  rat-kingdom-agent-view-card-parts)))
+      (should (string-match-p "WORKING +main  Refactor auth middleware"
+                              (rat-kingdom-agent-view-test--render-text)))
+      ;; nil leaves the part out.
+      (setq branch nil)
+      (should (string-match-p "WORKING +Refactor auth middleware"
+                              (rat-kingdom-agent-view-test--render-text)))
+      ;; A built-in part can be drawn differently.
+      (let ((rat-kingdom-agent-view-card-parts
+             (cons '(title . (lambda (_s _st) "Custom title"))
+                   rat-kingdom-agent-view-card-parts)))
+        (should (string-match-p "WORKING +Custom title"
+                                (rat-kingdom-agent-view-test--render-text)))))))
+
+(ert-deftest rat-kingdom-agent-view-test-layout-fits-width ()
+  (rat-kingdom-agent-view-test--with-shell
+      (shell (rat-kingdom-agent-view-test--state))
+    (rat-kingdom-agent-view-test--working
+     shell (concat "/nowhere/" (make-string 40 ?p)))
+    (setf (rat-kingdom-agent-view-session-title
+           (rat-kingdom-agent-view-test--session shell))
+          (make-string 200 ?t))
+    (dolist (compact '(t nil))
+      (let* ((rat-kingdom-agent-view-compact compact)
+             (line (car (split-string
+                         (rat-kingdom-agent-view-test--render-text) "\n"))))
+        ;; The card is indented by one column.
+        (should (= (string-width line)
+                   (1+ (rat-kingdom-agent-view-test--width))))
+        (should (string-match-p (format " %s… " (make-string 23 ?p)) line))
+        (should (string-match-p "t… " line))
+        (should (string-match-p "[0-9]s\\'" line))))))
+
+(ert-deftest rat-kingdom-agent-view-test-layout-aligns-titles ()
+  ;; Titles line up when projects differ in length.
+  (rat-kingdom-agent-view-test--with-shell
+      (shell (rat-kingdom-agent-view-test--state))
+    (rat-kingdom-agent-view-test--working shell "/nowhere/a")
+    (let ((other (generate-new-buffer " *fake-shell-2*")))
+      (unwind-protect
+          (progn
+            (with-current-buffer other
+              (setq-local agent-shell--state
+                          (rat-kingdom-agent-view-test--state))
+              (make-pipe-process :name "fake-shell-2" :buffer other
+                                 :noquery t))
+            (puthash other (rat-kingdom-agent-view--sync
+                            (rat-kingdom-agent-view-session--create
+                             :buffer other :created (cons 0 1)))
+                     rat-kingdom-agent-view--sessions)
+            (rat-kingdom-agent-view-test--working
+             other "/nowhere/longer-project")
+            (let* ((rat-kingdom-agent-view-compact t)
+                   (lines (split-string
+                           (rat-kingdom-agent-view-test--render-text) "\n" t)))
+              (should (= (length lines) 2))
+              (should (apply #'= (mapcar (lambda (line)
+                                           (string-match "Refactor" line))
+                                         lines)))))
+        (let ((kill-buffer-query-functions nil))
+          (kill-buffer other))))))
+
+(ert-deftest rat-kingdom-agent-view-test-layout-card-at-point ()
+  ;; Whatever comes first carries the card's buffer.
+  (rat-kingdom-agent-view-test--with-shell
+      (shell (rat-kingdom-agent-view-test--state))
+    (rat-kingdom-agent-view-test--working shell "/nowhere/myproj")
+    (dolist (format '((:left (status project title activity) :right (clock))
+                      (:left (title status) :right (clock))
+                      (:left () :right (clock))))
+      (let ((rat-kingdom-agent-view-compact t)
+            (rat-kingdom-agent-view-card-compact-format format))
+        (rat-kingdom-agent-view-test--render-buffer
+         (lambda ()
+           (should (eq (get-text-property 3 'rat-kingdom-agent-view-buffer)
+                       shell))
+           (goto-char (point-max))
+           (skip-chars-backward " \n")
+           (should (eq (rat-kingdom-agent-view--buffer-at-point) shell))
+           (goto-char (point-min))
+           (rat-kingdom-agent-view-next)
+           (should (eq (rat-kingdom-agent-view--buffer-at-point) shell))))))))
+
+;;;; Project names
+
+(ert-deftest rat-kingdom-agent-view-test-project-name-worktree ()
+  (let ((rat-kingdom-agent-view--project-names
+         (make-hash-table :test #'equal)))
+    (should (equal (rat-kingdom-agent-view-project-name
+                    "/x/rat-kingdom/worktrees/myrepo/S-1/sub")
+                   "myrepo"))
+    (let ((rat-kingdom-directory "/srv/rk/"))
+      (should (equal (rat-kingdom-agent-view-project-name
+                      "/srv/rk/worktrees/other/S-2")
+                     "other")))))
+
+(ert-deftest rat-kingdom-agent-view-test-project-name-git ()
+  (skip-unless (executable-find "git"))
+  (let* ((rat-kingdom-agent-view--project-names
+          (make-hash-table :test #'equal))
+         (top (make-temp-file "rat-kingdom-agent-view-git-" t))
+         (sub (expand-file-name "a/b" top))
+         (calls 0)
+         (toplevel (symbol-function 'rat-kingdom-agent-view--git-toplevel)))
+    (unwind-protect
+        (progn
+          (make-directory sub t)
+          (let ((default-directory top))
+            (should (eql 0 (call-process "git" nil nil nil "init" "-q"))))
+          (cl-letf (((symbol-function 'rat-kingdom-agent-view--git-toplevel)
+                     (lambda (dir) (cl-incf calls) (funcall toplevel dir))))
+            (should (equal (rat-kingdom-agent-view-project-name sub)
+                           (file-name-nondirectory top)))
+            (should (equal (rat-kingdom-agent-view-project-name sub)
+                           (file-name-nondirectory top)))
+            ;; Git ran once; the second answer came from the memo.
+            (should (= calls 1))))
+      (delete-directory top t))))
+
+(ert-deftest rat-kingdom-agent-view-test-project-name-plain ()
+  (let ((rat-kingdom-agent-view--project-names
+         (make-hash-table :test #'equal)))
+    (should (equal (rat-kingdom-agent-view-project-name "/nowhere/plain/")
+                   "plain"))
+    (should (equal (rat-kingdom-agent-view-project-name "/nowhere/plain")
+                   "plain"))))
 
 (provide 'rat-kingdom-agent-view-test)
 ;;; rat-kingdom-agent-view-test.el ends here

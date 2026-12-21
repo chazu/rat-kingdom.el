@@ -204,4 +204,5 @@ OVERRIDES is a plist of top-level keys."
       (should-not (rat-kingdom-agent-view-store-track (current-buffer)))
       (should (zerop (hash-table-count rat-kingdom-agent-view--sessions))))))
 
+(provide 'rat-kingdom-agent-view-store-test)
 ;;; rat-kingdom-agent-view-store-test.el ends here
