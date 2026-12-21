@@ -1,6 +1,10 @@
 ; -*- mode: emacs-lisp; lexical-binding: t -*-
 
 (eldev-use-package-archive 'gnu-elpa)
+;; vui comes from MELPA (unstable).  MELPA Stable has only vui 1.4.0, which
+;; lacks upstream fix 6e22961 (the error boundary takes back hook writes).
+;; The archive `melpa' would prefer MELPA Stable, so use `melpa-unstable'.
+(eldev-use-package-archive 'melpa-unstable)
 
 (setf eldev-project-main-file "rat-kingdom.el")
 

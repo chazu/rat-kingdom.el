@@ -6,7 +6,7 @@
 ;; Maintainer: Chaz Straney <chaz.straney@gmail.com>
 ;; URL: https://github.com/chazu/rat-kingdom.el
 ;; Version: 0.1.0
-;; Package-Requires: ((emacs "29.1"))
+;; Package-Requires: ((emacs "29.1") (vui "1.4.0"))
 ;; Keywords: tools, processes
 ;; SPDX-License-Identifier: GPL-3.0-or-later
 
@@ -41,6 +41,15 @@
 ;;                                about one repository, and show it
 ;;   M-x rat-kingdom-consul-dismiss dismiss one; its commits become
 ;;                                a story for the king
+;;   M-x rat-kingdom-agent-view   show every agent-shell session as a
+;;                                card, with its pending permission
+;;                                requests as buttons
+;;
+;; The agent view is in rat-kingdom-agent-view.el, and the store of
+;; sessions it draws from is in rat-kingdom-agent-view-store.el.  This
+;; file does not load them, so loading rat-kingdom does not load vui:
+;; `rat-kingdom-agent-view', `rat-kingdom-agent-view-new' and
+;; `rat-kingdom-agent-view-tracking-mode' are autoloaded.
 ;;
 ;; Everything the king does can also be done by hand:
 ;;
@@ -430,6 +439,8 @@ not started.  Otherwise return a property list:
   `:id'     the run's id, as S-3a9c.1, F-T-1, C-3a9c or king
   `:name'   its display name, as Pip-3a9c; nil for the king
   `:story'  the id of the story of a rat or researcher, else nil
+  `:step'   the name of the workflow step that story is in, or nil
+            when it is between steps
   `:title'  the title of that story, the title of a foreman's epic,
             or a consul's topic; nil for the king
   `:repo'   the name of its repository; nil for the king
@@ -443,16 +454,16 @@ rest is read from the space at each call, so it is current."
               (space (rat-kingdom-space-default))
               (run (rat-kingdom-run-get space id)))
     (let* ((role (intern (plist-get run :role)))
-           (story (and (memq role '(rat researcher)) (plist-get run :story))))
+           (story (and (memq role '(rat researcher)) (plist-get run :story)))
+           (token (and story (rat-kingdom-story-get space story))))
       (list :role role
             :id id
             :name (rat-kingdom-run-display-name run)
             :story story
+            :step (plist-get (plist-get token :payload) :step)
             :title (pcase role
                      ((or 'rat 'researcher)
-                      (when-let* ((token (and story (rat-kingdom-story-get
-                                                     space story))))
-                        (plist-get (plist-get token :payload) :title)))
+                      (plist-get (plist-get token :payload) :title))
                      ('foreman
                       (when-let* ((epic (plist-get run :epic))
                                   (record (rat-kingdom-epic-record
@@ -467,6 +478,7 @@ rest is read from the space at each call, so it is current."
 (defconst rat-kingdom--files
   '("rat-kingdom-space" "rat-kingdom-reaction" "rat-kingdom-git"
     "rat-kingdom-mcp" "rat-kingdom-inspector" "rat-kingdom-agent-shell"
+    "rat-kingdom-agent-view-store" "rat-kingdom-agent-view"
     "rat-kingdom-run" "rat-kingdom-workflow" "rat-kingdom-task"
     "rat-kingdom-config" "rat-kingdom-story" "rat-kingdom-king"
     "rat-kingdom-fact" "rat-kingdom-message" "rat-kingdom-doc"
@@ -475,6 +487,22 @@ rest is read from the space at each call, so it is current."
     "rat-kingdom-ledger" "rat-kingdom-foreman" "rat-kingdom-consul"
     "rat-kingdom")
   "The package's files, each after the files it requires.")
+
+(defconst rat-kingdom--optional-files
+  '("rat-kingdom-agent-view-store" "rat-kingdom-agent-view")
+  "Files of `rat-kingdom--files' that rat-kingdom.el does not load.
+Their commands are autoloaded.  A reload loads one of them again only
+if its feature is loaded, so that a reload does not load vui and the
+agent view into an Emacs that has not used them.")
+
+(defun rat-kingdom--files-to-load ()
+  "Return the names in `rat-kingdom--files' that a reload loads again.
+That is every name but those of `rat-kingdom--optional-files' whose
+feature is not loaded."
+  (seq-remove (lambda (name)
+                (and (member name rat-kingdom--optional-files)
+                     (not (featurep (intern name)))))
+              rat-kingdom--files))
 
 (defun rat-kingdom--directory ()
   "Return the directory rat-kingdom was loaded from."
@@ -500,15 +528,20 @@ rest is read from the space at each call, so it is current."
   "Load the source of every rat-kingdom file in DIRECTORY again.
 Variables keep their values, as `defvar' does, but a user option that
 was at its default takes its new default, and the inspector's keymap is
-made again.  Return the files loaded."
-  (let ((options (rat-kingdom--options-at-default)))
+made again, and so is the agent view's if the view is loaded.  Files
+of `rat-kingdom--optional-files' are loaded only if they were loaded
+before.  Return the files loaded."
+  (let ((options (rat-kingdom--options-at-default))
+        (names (rat-kingdom--files-to-load)))
     (makunbound 'rat-kingdom-inspector-mode-map)
+    (when (member "rat-kingdom-agent-view" names)
+      (makunbound 'rat-kingdom-agent-view-mode-map))
     (prog1 (mapcar (lambda (name)
                      (let ((file (expand-file-name (concat name ".el")
                                                    directory)))
                        (load file nil t t)
                        file))
-                   rat-kingdom--files)
+                   names)
       (dolist (option options)
         (let ((value (eval (car (get option 'standard-value)) t)))
           (unless (equal value (default-value option))

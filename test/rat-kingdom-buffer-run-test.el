@@ -61,29 +61,34 @@
                                  (rat-kingdom-buffer-run buffer)))
                   (rat-kingdom-buffer-run (buffer-name buffer)))))
       (should (equal (describe "king")
-                     '(:role king :id "king" :name nil :story nil :title nil
-                             :repo nil :state "starting")))
+                     '(:role king :id "king" :name nil :story nil :step nil
+                             :title nil :repo nil :state "starting")))
       (should (equal (describe "S-3a9c.1")
                      '(:role rat :id "S-3a9c.1" :name "Pip-3a9c"
-                             :story "S-3a9c" :title "Fix the parser"
+                             :story "S-3a9c" :step nil :title "Fix the parser"
                              :repo "demo" :state "starting")))
       (should (equal (describe "S-4b0d.1")
                      '(:role researcher :id "S-4b0d.1" :name "Nibbles-4b0d"
-                             :story "S-4b0d" :title "Survey the tests"
+                             :story "S-4b0d" :step nil :title "Survey the tests"
                              :repo "demo" :state "starting")))
       (should (equal (describe "F-T-1")
                      '(:role foreman :id "F-T-1" :name "Whiskers-T-1"
-                             :story nil :title "Faster builds"
+                             :story nil :step nil :title "Faster builds"
                              :repo "demo" :state "starting")))
       (should (equal (describe "C-5c1e")
                      '(:role consul :id "C-5c1e" :name "Scamper-5c1e"
-                             :story nil :title "The release plan"
+                             :story nil :step nil :title "The release plan"
                              :repo "demo" :state "working")))
       ;; Read when called: a new title shows at once.
       (rat-kingdom-space-put space 'story :scope "demo" :identity "S-3a9c"
                              :payload (list :title "Fix the lexer"))
       (should (equal (plist-get (describe "S-3a9c.1") :title)
                      "Fix the lexer"))
+      ;; A story in a step names it.
+      (rat-kingdom-space-put space 'story :scope "demo" :identity "S-3a9c"
+                             :payload (list :title "Fix the lexer"
+                                            :phase "wait" :step "implement"))
+      (should (equal (plist-get (describe "S-3a9c.1") :step) "implement"))
       ;; A run with no record left is not described.
       (should-not (describe "S-ffff.1")))))
 

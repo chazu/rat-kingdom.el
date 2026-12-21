@@ -260,5 +260,31 @@ function that returns \"agent-shell-default\".  No agent is started."
                    (list :id "S-1.1" :role "rat" :agent "codex"
                          :model "claude-opus-5-5"))))))
 
+;;;; Reading and answering a shell
+
+(ert-deftest rat-kingdom-agent-shell-test-state ()
+  (with-temp-buffer
+    (should-not (rat-kingdom-agent-shell-state (current-buffer)))
+    (rat-kingdom-agent-shell-test--set-session (current-buffer) "s1")
+    (should (equal (rat-kingdom-agent-shell-state (current-buffer))
+                   '((:session . ((:id . "s1"))))))
+    (let ((buffer (current-buffer)))
+      (kill-buffer buffer)
+      (should-not (rat-kingdom-agent-shell-state buffer))
+      (should-not (rat-kingdom-agent-shell-in-turn-p buffer)))))
+
+(ert-deftest rat-kingdom-agent-shell-test-send-permission-response ()
+  (with-temp-buffer
+    (setq-local agent-shell--state '((:client . client)))
+    (let (sent)
+      (cl-letf (((symbol-function 'agent-shell--send-permission-response)
+                 (lambda (&rest args) (setq sent args))))
+        (rat-kingdom-agent-shell-send-permission-response
+         (current-buffer) 7 "t1" "allow"))
+      (should (equal sent (list :client 'client :request-id 7
+                                :option-id "allow"
+                                :state '((:client . client))
+                                :tool-call-id "t1"))))))
+
 (provide 'rat-kingdom-agent-shell-test)
 ;;; rat-kingdom-agent-shell-test.el ends here
