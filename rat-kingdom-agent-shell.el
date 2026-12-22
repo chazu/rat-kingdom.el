@@ -579,9 +579,11 @@ had before, if it is a function.  Return non-nil if it was answered."
 (defun rat-kingdom-agent-shell--buffer-name (run)
   "Return the name for the shell buffer of RUN.
 A rat's starts with its role and has its name and id, as \"rat
-Pip-3a9c (S-3a9c.1)\"; see `rat-kingdom-run-label'.  The king's is its
+Pip-3a9c (S-3a9c.1)\"; see `rat-kingdom-run-label'.  So does a run's in
+a conversational role (`rat-kingdom-consul-role-p').  The king's is its
 id."
-  (if (member (plist-get run :role) '("rat" "researcher" "foreman" "consul"))
+  (if (or (member (plist-get run :role) '("rat" "researcher" "foreman"))
+          (rat-kingdom-consul-role-p (plist-get run :role)))
       (format "%s %s" (plist-get run :role) (rat-kingdom-run-label run))
     (plist-get run :id)))
 

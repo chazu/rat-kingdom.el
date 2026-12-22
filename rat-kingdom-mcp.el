@@ -61,7 +61,9 @@ lists with `:name', `:type' (a symbol such as `string', `integer',
 the type `array' may have `:items', the schema of its elements: a
 property list like an argument's, without `:name' and `:optional'.
 One of the type `object' may have `:properties', a list like ARGS.
-ROLES lists the roles, as symbols, that are offered the tool.
+ROLES lists the roles, as symbols, that are offered the tool.  To offer
+more roles a tool that is already defined, use
+`rat-kingdom-mcp-share-tool'.
 FUNCTION is called with the caller's context and an alist of
 arguments, and returns text.  An array argument arrives as a list and
 an object as an alist."
@@ -77,6 +79,22 @@ an object as an alist."
                   (list tool)))
     tool))
 
+(defun rat-kingdom-mcp-share-tool (name role roles)
+  "Offer ROLES the tool NAME that ROLE is offered, and return it.
+The tool keeps its description, arguments and function.  As with
+`rat-kingdom-mcp-define-tool', this replaces every tool NAME that
+shares a role with ROLES, so it is safe to repeat.  Signal an error if
+ROLE is not offered a tool NAME."
+  (let ((tool (or (cl-find name (rat-kingdom-mcp--tools-for role)
+                           :key (lambda (tool) (plist-get tool :name))
+                           :test #'equal)
+                  (error "The role %s has no tool %s" role name))))
+    (rat-kingdom-mcp-define-tool name
+                                 :description (plist-get tool :description)
+                                 :args (plist-get tool :args)
+                                 :roles roles
+                                 :function (plist-get tool :function))))
+
 (defun rat-kingdom-mcp-tool-names (role)
   "Return the names of the tools offered to ROLE, in definition order."
   (mapcar (lambda (tool) (plist-get tool :name))
@@ -86,6 +104,39 @@ an object as an alist."
   "Return the tools offered to ROLE."
   (cl-remove-if-not (lambda (tool) (memq role (plist-get tool :roles)))
                     rat-kingdom-mcp--tools))
+
+;;;; Conversational roles
+;;
+;; They are here, not in rat-kingdom-consul.el, because the files that
+;; name a run's buffer or count its name as held do not load that file,
+;; and every one of them loads this one.
+
+(defvar rat-kingdom-consul-roles '(consul)
+  "The conversational roles, as symbols.
+A run in one of them lives as a consul does (rat-kingdom-consul.el):
+the user talks with it in its own buffer, on its own worktree and
+branch, until it is dismissed, and its commits then become a story.
+`rat-kingdom-consul-begin' starts one.  A role added here may be
+offered some of the consul's tools with `rat-kingdom-mcp-share-tool',
+as the naur roles are offered read_doc and note_fact
+\(rat-kingdom-naur.el).")
+
+(defun rat-kingdom-consul-role-p (role)
+  "Return non-nil if ROLE is a conversational role.
+ROLE is a symbol, or a string as a run record holds it; see
+`rat-kingdom-consul-roles'."
+  (and role
+       (memq (if (stringp role) (intern role) role) rat-kingdom-consul-roles)
+       t))
+
+(defun rat-kingdom-consul-role-title (role)
+  "Return the conversational ROLE as a title starts with it.
+ROLE is a symbol or a string.  The first letter is a capital, and each
+hyphen is a space: Consul, Naur, Naur survey."
+  (let ((words (string-replace "-" " " (format "%s" role))))
+    (if (string-empty-p words)
+        words
+      (concat (upcase (substring words 0 1)) (substring words 1)))))
 
 (defun rat-kingdom-mcp--value-schema (spec)
   "Return the JSON Schema of a value SPEC describes.
