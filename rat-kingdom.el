@@ -438,14 +438,16 @@ rat-kingdom has a record of; no error is signaled when rat-kingdom is
 not started.  Otherwise return a property list:
 
   `:role'   the run's role, a symbol: `king', `rat', `researcher',
-            `foreman' or `consul'
+            `foreman', `consul' or another conversational role
+            (`rat-kingdom-consul-roles')
   `:id'     the run's id, as S-3a9c.1, F-T-1, C-3a9c or king
   `:name'   its display name, as Pip-3a9c; nil for the king
   `:story'  the id of the story of a rat or researcher, else nil
   `:step'   the name of the workflow step that story is in, or nil
             when it is between steps
   `:title'  the title of that story, the title of a foreman's epic,
-            or a consul's topic; nil for the king
+            or the topic of a consul or other conversational run;
+            nil for the king
   `:repo'   the name of its repository; nil for the king
   `:state'  the run's state, as working; see rat-kingdom-run.el
 
@@ -472,7 +474,8 @@ rest is read from the space at each call, so it is current."
                                   (record (rat-kingdom-epic-record
                                            space epic (plist-get run :repo))))
                         (plist-get (plist-get record :payload) :title)))
-                     ('consul (plist-get run :topic)))
+                     ((pred rat-kingdom-consul-role-p)
+                      (plist-get run :topic)))
             :repo (and (not (eq role 'king)) (plist-get run :repo))
             :state (plist-get run :state)))))
 

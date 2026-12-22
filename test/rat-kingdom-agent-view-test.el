@@ -773,6 +773,30 @@ and arguments on CALLS instead of running."
       (should (= (length calls) 2))
       (should (buffer-live-p shell)))))
 
+(ert-deftest rat-kingdom-agent-view-test-another-conversational-role ()
+  ;; A run in a conversational role other than the consul's, made up
+  ;; here, is named, ordered and dismissed as a consul is.
+  (let ((rat-kingdom-consul-roles (append rat-kingdom-consul-roles '(sage))))
+    (rat-kingdom-agent-view-test--with-runs (space shell)
+      (rat-kingdom-run-create space :id "C-6d2f" :repo "demo" :role 'sage
+                              :worktree "/tmp/")
+      (rat-kingdom-run-update space "C-6d2f" :topic "Grammars"
+                              :state "working")
+      (rat-kingdom-agent-view-test--mark shell "C-6d2f")
+      (let* ((session (rat-kingdom-agent-view-test--session shell))
+             (run (rat-kingdom-agent-view-run session))
+             (name (plist-get run :name)))
+        (should (eq (plist-get run :role) 'sage))
+        (should (equal (rat-kingdom-agent-view--run-title run)
+                       (format "Sage %s: Grammars" name)))
+        (should (equal (rat-kingdom-agent-view--role-key session) '(1 "" 0)))
+        (should (equal (rat-kingdom-agent-view--run-stop-label run) "Dismiss"))
+        (rat-kingdom-agent-view-test--with-actions (prompts calls)
+          (rat-kingdom-agent-view-test--key shell "k")
+          (should (string-match-p (format "Dismiss the sage %s" name)
+                                  (car prompts)))
+          (should (equal calls '((dismiss "C-6d2f")))))))))
+
 (ert-deftest rat-kingdom-agent-view-test-story-and-board-keys ()
   (rat-kingdom-agent-view-test--with-runs (_space shell)
     (rat-kingdom-agent-view-test--with-actions (_prompts calls)

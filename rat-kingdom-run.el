@@ -247,12 +247,13 @@ live rat holds; after the last, the list starts again."
 (defun rat-kingdom-run--held-names (space)
   "Return the names that live rats in SPACE hold.
 A rat is live while its run is starting, working or interrupted, or its
-agent runs in this Emacs; a consul is live until it is dismissed."
+agent runs in this Emacs; a consul, or a run in another conversational
+role (`rat-kingdom-consul-role-p'), is live until it is dismissed."
   (delq nil
         (mapcar (lambda (run)
                   (and (or (member (plist-get run :state)
                                    '("starting" "working" "interrupted"))
-                           (equal (plist-get run :role) "consul")
+                           (rat-kingdom-consul-role-p (plist-get run :role))
                            (rat-kingdom-run-live-p (plist-get run :id)))
                        (plist-get run :name)))
                 (rat-kingdom-run-list space))))
