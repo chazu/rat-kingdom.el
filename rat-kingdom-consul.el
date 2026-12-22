@@ -58,7 +58,8 @@
 ;; here that lists, takes up again, shows or dismisses consuls does so
 ;; for every conversational role.  A
 ;; conversational role is offered the tools defined for it; with
-;; `rat-kingdom-mcp-inherit-tools' it is offered the consul's too.
+;; `rat-kingdom-mcp-share-tool' it may be offered some of the consul's
+;; too.
 
 ;;; Code:
 

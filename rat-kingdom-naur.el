@@ -25,7 +25,9 @@
 ;;   A tool's function gets an environment built from the calling run
 ;;   (`rat-kingdom-naur-env');
 ;; - offers the naur roles the tools a consul has for reading docs and
-;;   recording facts, read_doc and note_fact;
+;;   recording facts, read_doc and note_fact, with
+;;   `rat-kingdom-mcp-share-tool'.  They get no other consul tool: a
+;;   naur run does not write docs with write_doc;
 ;; - turns on `naur-focus-mode' when `rat-kingdom-mode' turns on, so
 ;;   that naur knows where the user is looking.
 ;;

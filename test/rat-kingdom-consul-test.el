@@ -433,7 +433,7 @@ restarted; you are still the consul %s for demo"
 ;;;; Another conversational role
 ;;
 ;; The role sage is made up here: it is registered in the tests only,
-;; and offered the consul's tools and one of its own.
+;; and offered the consul's tools, shared with it, and one of its own.
 
 (defmacro rat-kingdom-consul-test-with-sage (vars &rest body)
   "Run BODY as `rat-kingdom-consul-test-with-repo' does, with VARS.
@@ -441,14 +441,13 @@ The conversational role `sage' is registered, with the tool
 sage_ponder of its own and the consul's tools."
   (declare (indent 1) (debug t))
   `(let ((rat-kingdom-consul-roles (append rat-kingdom-consul-roles '(sage)))
-         (rat-kingdom-mcp--role-parents
-          (copy-sequence rat-kingdom-mcp--role-parents))
          (rat-kingdom-mcp--tools (copy-sequence rat-kingdom-mcp--tools)))
      (rat-kingdom-mcp-define-tool
       "sage_ponder" :description "Ponder." :roles '(sage)
       :function (lambda (context _arguments)
                   (format "%s pondered." (plist-get context :run))))
-     (rat-kingdom-mcp-inherit-tools 'sage 'consul)
+     (dolist (name (rat-kingdom-mcp-tool-names 'consul))
+       (rat-kingdom-mcp-share-tool name 'consul '(sage)))
      (rat-kingdom-consul-test-with-repo ,vars
        ,@body)))
 
@@ -477,27 +476,27 @@ sage_ponder of its own and the consul's tools."
     (should (rat-kingdom-consul-role-p 'sage))
     (should (rat-kingdom-consul-role-p "sage"))))
 
-(ert-deftest rat-kingdom-consul-test-inherited-tools ()
-  (let ((rat-kingdom-mcp--role-parents
-         (copy-sequence rat-kingdom-mcp--role-parents))
-        (rat-kingdom-mcp--tools (copy-sequence rat-kingdom-mcp--tools))
+(ert-deftest rat-kingdom-consul-test-shared-tools ()
+  (let ((rat-kingdom-mcp--tools (copy-sequence rat-kingdom-mcp--tools))
         (consul-tools (rat-kingdom-mcp-tool-names 'consul)))
     (should-not (rat-kingdom-mcp-tool-names 'sage))
-    (rat-kingdom-mcp-inherit-tools 'sage 'consul)
-    (should (equal (rat-kingdom-mcp-tool-names 'sage) consul-tools))
-    ;; Its own tool of a name the consul has wins, and the consul keeps
-    ;; its own.
-    (let ((own (rat-kingdom-mcp-define-tool
-                "read_doc" :description "The sage's." :roles '(sage)
-                :function #'ignore)))
-      (should (eql (cl-count "read_doc" (rat-kingdom-mcp-tool-names 'sage)
-                             :test #'equal)
-                   1))
-      (should (memq own (rat-kingdom-mcp--tools-for 'sage)))
-      (should-not (memq own (rat-kingdom-mcp--tools-for 'consul)))
+    (let ((shared (rat-kingdom-mcp-share-tool "read_doc" 'consul '(sage))))
+      (should (equal (rat-kingdom-mcp-tool-names 'sage) '("read_doc")))
+      ;; The same function as the consul's, which keeps its own.
+      (should (eq (plist-get shared :function)
+                  (plist-get (cl-find "read_doc"
+                                      (rat-kingdom-mcp--tools-for 'consul)
+                                      :key (lambda (tool)
+                                             (plist-get tool :name))
+                                      :test #'equal)
+                             :function)))
+      (should-not (memq shared (rat-kingdom-mcp--tools-for 'consul)))
       (should (equal (rat-kingdom-mcp-tool-names 'consul) consul-tools)))
-    ;; Parents may be replaced, or taken away.
-    (rat-kingdom-mcp-inherit-tools 'sage)
+    ;; Sharing again replaces the copy.
+    (rat-kingdom-mcp-share-tool "read_doc" 'consul '(sage))
+    (should (equal (rat-kingdom-mcp-tool-names 'sage) '("read_doc")))
+    ;; A tool the role does not have cannot be shared.
+    (should-error (rat-kingdom-mcp-share-tool "finish" 'consul '(sage)))
     (should (equal (rat-kingdom-mcp-tool-names 'sage) '("read_doc")))))
 
 (ert-deftest rat-kingdom-consul-test-another-role-starts-and-is-listed ()
