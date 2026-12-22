@@ -151,8 +151,8 @@ user"
                          (plist-get consul :id)
                          (rat-kingdom-run-display-name consul))))
       (let ((status (rat-kingdom-king-test--ok "status")))
-        (should (string-search "Consuls (each talks with the user in its own \
-buffer" status))
+        (should (string-search "Consuls and naur sessions (each talks with \
+the user in its own buffer" status))
         (should (string-search line status))
         (should (string-search (format ", claude; topic: Docs; branch %s, 0 \
 commits ahead of rk/integration"

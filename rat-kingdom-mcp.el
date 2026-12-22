@@ -166,6 +166,15 @@ ROLE is a symbol, or a string as a run record holds it; see
        (memq (if (stringp role) (intern role) role) rat-kingdom-consul-roles)
        t))
 
+(defun rat-kingdom-consul-role-title (role)
+  "Return the conversational ROLE as a title starts with it.
+ROLE is a symbol or a string.  The first letter is a capital, and each
+hyphen is a space: Consul, Naur, Naur survey."
+  (let ((words (string-replace "-" " " (format "%s" role))))
+    (if (string-empty-p words)
+        words
+      (concat (upcase (substring words 0 1)) (substring words 1)))))
+
 (defun rat-kingdom-mcp--value-schema (spec)
   "Return the JSON Schema of a value SPEC describes.
 SPEC is a property list with `:type' and, if it has them,

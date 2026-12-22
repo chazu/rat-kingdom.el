@@ -2,8 +2,8 @@
 
 ;;; Commentary:
 
-;; The tests do not need naur.el.  A fake `naur-tool-specs' and
-;; `naur-focus-mode' stand in for it.  Tools are called with
+;; The tests do not need naur.el.  A fake `naur-tool-specs',
+;; `naur-focus-mode' and `naur-role-instructions' stand in for it.  Tools are called with
 ;; `rat-kingdom-mcp-call', as the endpoint calls them, in the fixture of
 ;; rat-kingdom-story-test.el.  Two tests load rat-kingdom in a fresh
 ;; `emacs -Q --batch': one without naur.el, and one with a naur.el that
@@ -17,6 +17,9 @@
 (require 'rat-kingdom)
 (require 'rat-kingdom-naur)
 (require 'rat-kingdom-story-test)
+(require 'rat-kingdom-king-test)
+(require 'rat-kingdom-consul-test)
+(require 'rat-kingdom-buffer-run-test)
 
 (defvar rat-kingdom-naur-test--calls nil
   "The calls of the fake naur tools, newest first: (NAME ENV ARGS).")
@@ -49,6 +52,10 @@
          :function (lambda (_env _args)
                      (error "There is no theory document docs/theory.md")))))
 
+(defun rat-kingdom-naur-test--role-instructions (role)
+  "Return what the fake naur.el tells an agent of ROLE."
+  (format "NAUR PART for %s." role))
+
 (defmacro rat-kingdom-naur-test--with-naur (&rest body)
   "Run BODY as if naur.el were loaded, with its fake tools registered.
 The registered tools are bound to a copy, so other tests do not see
@@ -63,7 +70,9 @@ them."
                 #'rat-kingdom-naur-test--specs)
                ((symbol-function 'naur-focus-mode)
                 (lambda (&optional arg)
-                  (push arg rat-kingdom-naur-test--focus))))
+                  (push arg rat-kingdom-naur-test--focus)))
+               ((symbol-function 'naur-role-instructions)
+                #'rat-kingdom-naur-test--role-instructions))
        (rat-kingdom-naur-register-tools)
        ,@body)))
 
@@ -280,6 +289,210 @@ Return (STATUS . OUTPUT), with standard error in OUTPUT too."
             (should (equal (rat-kingdom-naur-test--result output)
                            '(nil nil t nil)))))
       (delete-directory directory t))))
+
+;;;; The roles
+
+(defmacro rat-kingdom-naur-test--with-roles (vars &rest body)
+  "Run BODY with VARS, (SPACE PATH), a repository demo, the king and naur.
+See `rat-kingdom-consul-test-with-repo' and
+`rat-kingdom-naur-test--with-naur'."
+  (declare (indent 1) (debug t))
+  `(rat-kingdom-consul-test-with-repo ,vars
+     (rat-kingdom-naur-test--with-naur
+       ,@body)))
+
+(defun rat-kingdom-naur-test--start (space role &rest arguments)
+  "Start a ROLE run in demo with `naur_start' and ARGUMENTS, in SPACE.
+Return its run record."
+  (let ((answer (apply #'rat-kingdom-king-test--ok "naur_start"
+                       '(repo . "demo") (cons 'role (format "%s" role))
+                       arguments)))
+    (should (string-match (format "Started the %s [A-Za-z]+-[0-9a-f]\\{4\\} \
+(\\(C-[0-9a-f]\\{4\\}\\))" role)
+                          answer))
+    (should (string-search "consul_dismiss ends it" answer))
+    (rat-kingdom-run-get space (match-string 1 answer))))
+
+(defconst rat-kingdom-naur-test--code-invitation
+  "The theory document, its logs, and the code"
+  "What the workspace part of the role naur says, and the others do not.")
+
+(ert-deftest rat-kingdom-naur-test-roles-are-conversational ()
+  (dolist (role rat-kingdom-naur-roles)
+    (should (rat-kingdom-consul-role-p role))
+    (should (rat-kingdom-consul-role-p (symbol-name role))))
+  (should (equal (mapcar #'rat-kingdom-consul-role-title
+                         (cons 'consul rat-kingdom-naur-roles))
+                 '("Consul" "Naur" "Naur survey" "Naur explore"))))
+
+(ert-deftest rat-kingdom-naur-test-each-role-starts-with-its-instructions ()
+  (rat-kingdom-naur-test--with-roles (space path)
+    (dolist (role rat-kingdom-naur-roles)
+      (let* ((run (rat-kingdom-naur-test--start space role
+                                                '(topic . "The parser")))
+             (id (plist-get run :id))
+             (name (rat-kingdom-run-display-name run))
+             (prompt (rat-kingdom-story-test--prompt id))
+             (naur-part (format "NAUR PART for %s." role))
+             (workspace (substring prompt 0 (string-search naur-part prompt))))
+        ;; A run as a consul's, in its role, on its own branch.
+        (should (string-match-p "\\`C-[0-9a-f]\\{4\\}\\'" id))
+        (should (equal (plist-get run :role) (symbol-name role)))
+        (should (equal (plist-get run :topic) "The parser"))
+        (should (equal (plist-get run :state) "working"))
+        (should (equal (plist-get run :instructions-function)
+                       "rat-kingdom-naur-instructions"))
+        (should (equal (rat-kingdom-git (plist-get run :worktree)
+                                        "rev-parse" "--abbrev-ref" "HEAD")
+                       (plist-get run :branch)))
+        (should (rat-kingdom-git-push-guarded-p path (plist-get run :branch)))
+        (should (equal (rat-kingdom-agent-shell--buffer-name run)
+                       (format "%s %s" role (rat-kingdom-run-label run))))
+        ;; The workspace part, then naur.el's part.
+        (should (string-prefix-p
+                 (format "You are %s, a %s agent for the repository demo" name
+                         role)
+                 prompt))
+        (should (string-search naur-part prompt))
+        (should (string-search "The user wants to talk about: The parser"
+                               workspace))
+        (should (string-search (format "Your worktree is %s, on your own \
+branch %s, cut from rk/integration."
+                                       (plist-get run :worktree)
+                                       (plist-get run :branch))
+                               workspace))
+        (should (string-search (format "The user's own checkout of demo is %s"
+                                       (plist-get (rat-kingdom-repo-get
+                                                   space "demo")
+                                                  :path))
+                               workspace))
+        (should (string-search "Never push" workspace))
+        (should (string-search "they dismiss you" workspace))
+        (should (string-search (format "Your tools are those of the \
+rat-kingdom server: %s." (rat-kingdom-king-tool-names role))
+                               workspace))
+        (should-not (string-search "{" workspace))
+        ;; Only naur is invited to change code.
+        (if (eq role 'naur)
+            (should (string-search rat-kingdom-naur-test--code-invitation
+                                   workspace))
+          (should-not (string-search rat-kingdom-naur-test--code-invitation
+                                     workspace))
+          (should-not (string-search "change code and commit" workspace))
+          (should (string-search "Only the theory document and its logs"
+                                 workspace))
+          (should (string-search "Do not change code" workspace)))))))
+
+(ert-deftest rat-kingdom-naur-test-start-refuses-without-naur ()
+  (rat-kingdom-consul-test-with-repo (space _path)
+    (cl-letf (((symbol-function 'rat-kingdom-naur-available-p)
+               (lambda () nil)))
+      (let ((answer (rat-kingdom-king-test--call
+                     "naur_start" '(repo . "demo") '(role . "naur"))))
+        (should (cdr answer))
+        (should (string-search "needs naur.el" (car answer))))
+      (should-error (rat-kingdom-naur-start "demo" 'naur-survey "x")
+                    :type 'user-error)
+      (let ((err (should-error (call-interactively #'rat-kingdom-naur-start)
+                               :type 'user-error)))
+        (should (string-search "rat-kingdom-naur-start needs naur.el"
+                               (cadr err))))
+      (should-not (rat-kingdom-consul-list space)))))
+
+(ert-deftest rat-kingdom-naur-test-start-refuses-other-roles ()
+  (rat-kingdom-naur-test--with-roles (space _path)
+    (dolist (role '("consul" "rat" "naur-other"))
+      (let ((answer (rat-kingdom-king-test--call
+                     "naur_start" '(repo . "demo") (cons 'role role))))
+        (should (cdr answer))
+        (should (string-search "is not a naur role" (car answer)))))
+    (should-not (rat-kingdom-consul-list space))))
+
+(ert-deftest rat-kingdom-naur-test-start-command ()
+  (rat-kingdom-naur-test--with-roles (space _path)
+    (let ((rat-kingdom-mode t)
+          (inhibit-message t))
+      (cl-letf (((symbol-function 'completing-read)
+                 (lambda (prompt choices &rest _)
+                   (if (string-prefix-p "Role" prompt)
+                       (progn (should (equal choices '("naur" "naur-survey"
+                                                       "naur-explore")))
+                              "naur-explore")
+                     "demo")))
+                ((symbol-function 'read-string)
+                 (lambda (&rest _) "Onboarding")))
+        (let* ((id (call-interactively #'rat-kingdom-naur-start))
+               (run (rat-kingdom-run-get space id)))
+          (should (equal (plist-get run :role) "naur-explore"))
+          (should (equal (plist-get run :topic) "Onboarding"))
+          (should (string-search "NAUR PART for naur-explore."
+                                 (rat-kingdom-story-test--prompt id))))))))
+
+(ert-deftest rat-kingdom-naur-test-status-lists-them ()
+  (rat-kingdom-naur-test--with-roles (space _path)
+    (let* ((consul (rat-kingdom-consul-test--start space))
+           (survey (rat-kingdom-naur-test--start space 'naur-survey
+                                                 '(topic . "Old code")))
+           (status (rat-kingdom-king-test--ok "status")))
+      (should (string-search "Consuls and naur sessions" status))
+      (should (string-search (format "- %s %s [demo] working, "
+                                     (plist-get consul :id)
+                                     (rat-kingdom-run-display-name consul))
+                             status))
+      (should (string-search (format "- %s %s (naur-survey) [demo] working, "
+                                     (plist-get survey :id)
+                                     (rat-kingdom-run-display-name survey))
+                             status))
+      (should (string-search "topic: Old code" status)))))
+
+(ert-deftest rat-kingdom-naur-test-dismissed-without-commits ()
+  (rat-kingdom-naur-test--with-roles (space path)
+    (let* ((run (rat-kingdom-naur-test--start space 'naur-explore))
+           (branch (plist-get run :branch))
+           (answer (rat-kingdom-consul-test--dismiss run)))
+      (should-not (cdr answer))
+      (should (string-search (format "Dismissed the naur-explore %s. It made \
+no commits, so its worktree and its branch %s are removed."
+                                     (rat-kingdom-run-label run) branch)
+                             (car answer)))
+      (should (member (plist-get run :id) rat-kingdom-story-test--stopped))
+      (should-not (file-directory-p (plist-get run :worktree)))
+      (should-not (rat-kingdom-git-ok-p path "rev-parse" "--verify" "--quiet"
+                                        (concat "refs/heads/" branch)))
+      (should-not (rat-kingdom-consul-list space))
+      (should-not (rat-kingdom-story-list space)))))
+
+(ert-deftest rat-kingdom-naur-test-dismissed-into-a-story ()
+  (rat-kingdom-naur-test--with-roles (space _path)
+    (let* ((run (rat-kingdom-naur-test--start space 'naur-survey))
+           (branch (plist-get run :branch)))
+      (rat-kingdom-story-test--commit (plist-get run :worktree) "theory.md"
+                                      "# Theory\n" "Write the theory")
+      (let ((answer (let ((inhibit-message t))
+                      (rat-kingdom-consul-dismiss (plist-get run :id)))))
+        (should (string-search (format "Dismissed the naur-survey %s. Its 1 \
+commit on %s became the story"
+                                       (rat-kingdom-run-label run) branch)
+                               answer)))
+      (should-not (rat-kingdom-run-get space (plist-get run :id)))
+      (let ((payload (plist-get (car (rat-kingdom-story-list space)) :payload)))
+        (should (equal (plist-get payload :title)
+                       (format "Naur survey %s: Write the theory"
+                               (rat-kingdom-run-display-name run))))
+        (should (equal (plist-get payload :branch) branch))
+        (should (string-search "Work the naur-survey"
+                               (plist-get payload :description)))))))
+
+(ert-deftest rat-kingdom-naur-test-buffer-run ()
+  (rat-kingdom-naur-test--with-roles (space _path)
+    (let* ((run (rat-kingdom-naur-test--start space 'naur '(topic . "Design")))
+           (id (plist-get run :id)))
+      (rat-kingdom-buffer-run-test--with-buffer buffer id
+        (should (equal (rat-kingdom-buffer-run buffer)
+                       (list :role 'naur :id id
+                             :name (rat-kingdom-run-display-name run)
+                             :story nil :step nil :title "Design"
+                             :repo "demo" :state "working")))))))
 
 (provide 'rat-kingdom-naur-test)
 ;;; rat-kingdom-naur-test.el ends here
