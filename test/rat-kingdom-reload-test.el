@@ -101,6 +101,7 @@ let-binding of `features'."
                                               invocation-directory)
                             nil '(t nil) nil
                             "-Q" "--batch" "-L" directory
+                            "-L" (rat-kingdom-test-naur-directory)
                             "--eval" (prin1-to-string form))))
             (buffer-string))))
     (should (equal (car (last (split-string output "\n" t)))

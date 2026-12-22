@@ -27,6 +27,10 @@
 ;;
 ;; A test that needs a session's environment makes it itself, for
 ;; example with `rat-kingdom-agent-shell-environment'.
+;;
+;; A test that loads rat-kingdom in a fresh `emacs -Q' puts
+;; `rat-kingdom-test-naur-directory' on its load path, since
+;; rat-kingdom requires naur.el.
 
 ;;; Code:
 
@@ -89,6 +93,13 @@ between them."
          (native-comp-enable-subr-trampolines nil)
          (rat-kingdom-story-start-interval nil))
      ,@body))
+
+(defun rat-kingdom-test-naur-directory ()
+  "Return the directory naur.el is loaded from.
+rat-kingdom requires naur.el, so a fresh Emacs that loads rat-kingdom
+needs this directory on its load path."
+  (file-name-directory (or (locate-library "naur")
+                           (error "naur.el is not on the load path"))))
 
 (defun rat-kingdom-test--own-p (test)
   "Return non-nil if TEST, an `ert-test', is a rat-kingdom test."

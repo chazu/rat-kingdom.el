@@ -5,6 +5,15 @@
 ;; lacks upstream fix 6e22961 (the error boundary takes back hook writes).
 ;; The archive `melpa' would prefer MELPA Stable, so use `melpa-unstable'.
 (eldev-use-package-archive 'melpa-unstable)
+;; naur.el is on no package archive.  Eldev clones it from GitHub and
+;; builds a package from the clone with a child Eldev process.  naur.el
+;; has no Eldev file, but Eldev's defaults build it: the clone's
+;; directory is named naur, so naur.el is its main file.  The pin is a
+;; full commit hash (Eldev needs all 40 characters), the commit of
+;; naur.el 0.2.0.  To use another version, change the hash here and the
+;; version in rat-kingdom.el's Package-Requires.
+(eldev-use-vc-repository 'naur :github "chazu/naur.el"
+                         :commit "ca2cca809ea76f83480a4a36bf4d052fb945d3b9")
 
 (setf eldev-project-main-file "rat-kingdom.el")
 

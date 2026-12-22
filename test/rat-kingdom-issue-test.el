@@ -628,6 +628,7 @@ P1): Inspect one issue in full. 1 blockers, 1 issues it blocks, 2 stories, \
             (call-process
              (expand-file-name invocation-name invocation-directory) nil t nil
              "-Q" "--batch" "-L" directory
+             "-L" (rat-kingdom-test-naur-directory)
              "--eval"
              "(progn (setq load-path (seq-remove (lambda (dir) \
 (string-search \"a2ui\" dir)) load-path)) (require 'rat-kingdom) \
