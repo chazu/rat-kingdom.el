@@ -98,6 +98,7 @@
 (require 'rat-kingdom-ledger)
 (require 'rat-kingdom-foreman)
 (require 'rat-kingdom-consul)
+(require 'rat-kingdom-naur)
 
 (defgroup rat-kingdom nil
   "Swarm orchestration for coding agents."
@@ -170,7 +171,7 @@ has a br workspace, that its info/exclude says what the configuration's
 remote as :git :push-guard says, then shows each repository's ready tasks as
 `available' in the space, and starts the stories running epics have
 room for.  A repository whose workspace cannot be made is reported and
-skipped."
+skipped.  If naur.el is loaded, it turns on `naur-focus-mode' too."
   :global t
   :group 'rat-kingdom
   (when (timerp rat-kingdom--watch-timer)
@@ -190,6 +191,8 @@ skipped."
           (rat-kingdom-task-project-all space))
         (with-demoted-errors "rat-kingdom: running epics: %S"
           (rat-kingdom-epic-recover space))
+        (with-demoted-errors "rat-kingdom: turning on naur-focus-mode: %S"
+          (rat-kingdom-naur-mode-on))
         (rat-kingdom-reaction-attach space)
         (rat-kingdom--start-watch))
     (rat-kingdom-reaction-detach (rat-kingdom-space-default))
@@ -485,7 +488,7 @@ rest is read from the space at each call, so it is current."
     "rat-kingdom-epic"
     "rat-kingdom-plan" "rat-kingdom-board" "rat-kingdom-issue"
     "rat-kingdom-ledger" "rat-kingdom-foreman" "rat-kingdom-consul"
-    "rat-kingdom")
+    "rat-kingdom-naur" "rat-kingdom")
   "The package's files, each after the files it requires.")
 
 (defconst rat-kingdom--optional-files

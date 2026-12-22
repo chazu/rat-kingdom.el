@@ -791,6 +791,16 @@ dismissal unless it is forced, which commits them first. A consul lasts
 across restarts until it is dismissed; `M-x rat-kingdom-consul-show`
 reopens its buffer.
 
+### naur.el
+
+naur.el, a separate package for theory building, is optional. If it is on the
+load path, rat-kingdom loads it (`rat-kingdom-naur.el`), offers its tools
+to the roles `naur`, `naur-survey` and `naur-explore`, together with
+`read_doc` and `note_fact`, and turns on `naur-focus-mode` when
+`rat-kingdom-mode` turns on. If naur.el is missing or fails to load,
+nothing changes and no warning is shown; `rat-kingdom-naur-available-p`
+says whether it loaded, and `rat-kingdom-naur-load-error` says why not.
+
 ### Rats' names
 
 Every rat has a name from `rat-kingdom-rat-names`, given in turn and

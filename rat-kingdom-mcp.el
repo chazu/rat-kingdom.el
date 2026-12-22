@@ -77,6 +77,22 @@ an object as an alist."
                   (list tool)))
     tool))
 
+(defun rat-kingdom-mcp-share-tool (name role roles)
+  "Offer ROLES the tool NAME that ROLE is offered, and return it.
+The tool keeps its description, arguments and function.  As with
+`rat-kingdom-mcp-define-tool', this replaces every tool NAME that
+shares a role with ROLES, so it is safe to repeat.  Signal an error if
+ROLE is not offered a tool NAME."
+  (let ((tool (or (cl-find name (rat-kingdom-mcp--tools-for role)
+                           :key (lambda (tool) (plist-get tool :name))
+                           :test #'equal)
+                  (error "The role %s has no tool %s" role name))))
+    (rat-kingdom-mcp-define-tool name
+                                 :description (plist-get tool :description)
+                                 :args (plist-get tool :args)
+                                 :roles roles
+                                 :function (plist-get tool :function))))
+
 (defun rat-kingdom-mcp-tool-names (role)
   "Return the names of the tools offered to ROLE, in definition order."
   (mapcar (lambda (tool) (plist-get tool :name))
