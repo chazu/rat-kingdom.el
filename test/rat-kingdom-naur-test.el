@@ -2,12 +2,14 @@
 
 ;;; Commentary:
 
-;; The tests do not need naur.el.  A fake `naur-tool-specs',
-;; `naur-focus-mode' and `naur-role-instructions' stand in for it.  Tools are called with
-;; `rat-kingdom-mcp-call', as the endpoint calls them, in the fixture of
-;; rat-kingdom-story-test.el.  Two tests load rat-kingdom in a fresh
-;; `emacs -Q --batch': one without naur.el, and one with a naur.el that
-;; fails to load.
+;; naur.el is a dependency, so the tests run with the real naur.el
+;; loaded.  Most tests bind a fake `naur-tool-specs' and
+;; `naur-focus-mode', so that what a tool does is known.  The tests of
+;; the instructions use the real `naur-role-instructions'.  Tools are
+;; called with `rat-kingdom-mcp-call', as the endpoint calls them, in
+;; the fixture of rat-kingdom-story-test.el.  Two tests load
+;; rat-kingdom in a fresh `emacs -Q --batch': one with naur.el on the
+;; load path, and one without it.
 
 ;;; Code:
 
@@ -52,27 +54,28 @@
          :function (lambda (_env _args)
                      (error "There is no theory document docs/theory.md")))))
 
-(defun rat-kingdom-naur-test--role-instructions (role)
-  "Return what the fake naur.el tells an agent of ROLE."
-  (format "NAUR PART for %s." role))
+(defun rat-kingdom-naur-test--tools-without-naur ()
+  "Return the registered tools, less those offered to a naur role.
+Loading rat-kingdom-naur registered naur.el's real tools, and the
+shared tools, for the naur roles.  This list has none of them."
+  (cl-remove-if (lambda (tool)
+                  (cl-intersection (plist-get tool :roles)
+                                   rat-kingdom-naur-roles))
+                rat-kingdom-mcp--tools))
 
 (defmacro rat-kingdom-naur-test--with-naur (&rest body)
-  "Run BODY as if naur.el were loaded, with its fake tools registered.
-The registered tools are bound to a copy, so other tests do not see
-them."
+  "Run BODY with naur.el's tools replaced by fake ones, and registered.
+The registered tools are bound to a list without naur.el's real tools,
+so other tests do not see the fake ones."
   (declare (indent 0) (debug t))
-  `(let ((rat-kingdom-mcp--tools (copy-sequence rat-kingdom-mcp--tools))
+  `(let ((rat-kingdom-mcp--tools (rat-kingdom-naur-test--tools-without-naur))
          (rat-kingdom-naur-test--calls nil)
          (rat-kingdom-naur-test--focus nil))
-     (cl-letf (((symbol-function 'rat-kingdom-naur-available-p)
-                (lambda () t))
-               ((symbol-function 'naur-tool-specs)
+     (cl-letf (((symbol-function 'naur-tool-specs)
                 #'rat-kingdom-naur-test--specs)
                ((symbol-function 'naur-focus-mode)
                 (lambda (&optional arg)
-                  (push arg rat-kingdom-naur-test--focus)))
-               ((symbol-function 'naur-role-instructions)
-                #'rat-kingdom-naur-test--role-instructions))
+                  (push arg rat-kingdom-naur-test--focus))))
        (rat-kingdom-naur-register-tools)
        ,@body)))
 
@@ -135,27 +138,29 @@ Return (TEXT . FAILED)."
         (let ((names (rat-kingdom-mcp-tool-names role)))
           (should (equal names (cl-remove-duplicates names :test #'equal))))))))
 
-(ert-deftest rat-kingdom-naur-test-without-naur-registers-nothing ()
-  (let ((rat-kingdom-mcp--tools (copy-sequence rat-kingdom-mcp--tools))
-        (focus nil))
-    (cl-letf (((symbol-function 'rat-kingdom-naur-available-p)
-               (lambda () nil))
-              ((symbol-function 'naur-focus-mode)
-               (lambda (&optional arg) (push arg focus))))
-      (let ((tools rat-kingdom-mcp--tools))
-        (should-not (rat-kingdom-naur-register-tools))
-        (should (eq rat-kingdom-mcp--tools tools))
-        (dolist (role rat-kingdom-naur-roles)
-          (should-not (rat-kingdom-mcp-tool-names role)))
-        (should-not (rat-kingdom-naur-mode-on))
-        (should-not focus)))))
+;;;; The real naur.el
 
-(ert-deftest rat-kingdom-naur-test-not-available-without-naur ()
-  ;; naur.el is not a dependency, so the test Emacs has not loaded it.
-  (unless (featurep 'naur)
-    (should-not (rat-kingdom-naur-available-p))
+(ert-deftest rat-kingdom-naur-test-naur-is-loaded ()
+  (should (featurep 'naur))
+  (should (fboundp 'naur-focus-mode))
+  (should (fboundp 'naur-tool-specs))
+  (should (fboundp 'naur-role-instructions)))
+
+(ert-deftest rat-kingdom-naur-test-registers-the-real-tools ()
+  ;; Loading rat-kingdom-naur registered naur.el's own tools.
+  (let ((specs (naur-tool-specs)))
+    (should specs)
     (dolist (role rat-kingdom-naur-roles)
-      (should-not (rat-kingdom-mcp-tool-names role)))))
+      (let ((names (rat-kingdom-mcp-tool-names role)))
+        (dolist (name rat-kingdom-naur-shared-tools)
+          (should (member name names)))
+        (dolist (spec specs)
+          (if (memq role (plist-get spec :roles))
+              (should (member (plist-get spec :name) names))
+            (should-not (member (plist-get spec :name) names))))))
+    (let ((consul (rat-kingdom-mcp-tool-names 'consul)))
+      (dolist (spec specs)
+        (should-not (member (plist-get spec :name) consul))))))
 
 ;;;; Calling the tools
 
@@ -255,10 +260,11 @@ Return (STATUS . OUTPUT), with standard error in OUTPUT too."
   '(progn
      (require 'rat-kingdom)
      (princ (format "RESULT %S\n"
-                    (list (rat-kingdom-naur-available-p)
-                          (featurep 'naur)
-                          (and rat-kingdom-naur-load-error t)
-                          (rat-kingdom-mcp-tool-names 'naur)))))
+                    (list (featurep 'naur)
+                          (fboundp 'naur-focus-mode)
+                          (and (member "get_focus"
+                                       (rat-kingdom-mcp-tool-names 'naur))
+                               t)))))
   "What a fresh Emacs is asked about rat-kingdom-naur.")
 
 (defun rat-kingdom-naur-test--result (output)
@@ -266,29 +272,22 @@ Return (STATUS . OUTPUT), with standard error in OUTPUT too."
   (and (string-match "^RESULT \\(.*\\)$" output)
        (car (read-from-string (match-string 1 output)))))
 
-(ert-deftest rat-kingdom-naur-test-fresh-emacs-without-naur ()
+(ert-deftest rat-kingdom-naur-test-fresh-emacs-loads-naur ()
   (pcase-let ((`(,status . ,output)
-               (rat-kingdom-naur-test--fresh rat-kingdom-naur-test--probe)))
+               (rat-kingdom-naur-test--fresh
+                rat-kingdom-naur-test--probe
+                (rat-kingdom-test-naur-directory))))
     (should (eql status 0))
-    (should (equal (rat-kingdom-naur-test--result output) '(nil nil nil nil)))
+    (should (equal (rat-kingdom-naur-test--result output) '(t t t)))
     (should-not (string-match-p "[Ww]arning\\|[Ee]rror" output))))
 
-(ert-deftest rat-kingdom-naur-test-fresh-emacs-with-a-broken-naur ()
-  ;; A naur.el whose own dependency is missing.
-  (let ((directory (make-temp-file "rat-kingdom-naur" t)))
-    (unwind-protect
-        (progn
-          (with-temp-file (expand-file-name "naur.el" directory)
-            (insert ";;; naur.el --- fake -*- lexical-binding: t; -*-\n"
-                    "(require 'rat-kingdom-naur-test-no-such-feature)\n"
-                    "(provide 'naur)\n"))
-          (pcase-let ((`(,status . ,output)
-                       (rat-kingdom-naur-test--fresh
-                        rat-kingdom-naur-test--probe directory)))
-            (should (eql status 0))
-            (should (equal (rat-kingdom-naur-test--result output)
-                           '(nil nil t nil)))))
-      (delete-directory directory t))))
+(ert-deftest rat-kingdom-naur-test-fresh-emacs-needs-naur ()
+  ;; Without naur.el on the load path, rat-kingdom does not load.
+  (pcase-let ((`(,status . ,output)
+               (rat-kingdom-naur-test--fresh rat-kingdom-naur-test--probe)))
+    (should-not (eql status 0))
+    (should-not (rat-kingdom-naur-test--result output))
+    (should (string-match-p "naur" output))))
 
 ;;;; The roles
 
@@ -333,7 +332,7 @@ Return its run record."
              (id (plist-get run :id))
              (name (rat-kingdom-run-display-name run))
              (prompt (rat-kingdom-story-test--prompt id))
-             (naur-part (format "NAUR PART for %s." role))
+             (naur-part (naur-role-instructions role))
              (workspace (substring prompt 0 (string-search naur-part prompt))))
         ;; A run as a consul's, in its role, on its own branch.
         (should (string-match-p "\\`C-[0-9a-f]\\{4\\}\\'" id))
@@ -353,7 +352,7 @@ Return its run record."
                  (format "You are %s, a %s agent for the repository demo" name
                          role)
                  prompt))
-        (should (string-search naur-part prompt))
+        (should (string-search (concat "\n\n" naur-part) prompt))
         (should (string-search "The user wants to talk about: The parser"
                                workspace))
         (should (string-search (format "Your worktree is %s, on your own \
@@ -383,22 +382,6 @@ rat-kingdom server: %s." (rat-kingdom-king-tool-names role))
                                  workspace))
           (should (string-search "Do not change code" workspace)))))))
 
-(ert-deftest rat-kingdom-naur-test-start-refuses-without-naur ()
-  (rat-kingdom-consul-test-with-repo (space _path)
-    (cl-letf (((symbol-function 'rat-kingdom-naur-available-p)
-               (lambda () nil)))
-      (let ((answer (rat-kingdom-king-test--call
-                     "naur_start" '(repo . "demo") '(role . "naur"))))
-        (should (cdr answer))
-        (should (string-search "needs naur.el" (car answer))))
-      (should-error (rat-kingdom-naur-start "demo" 'naur-survey "x")
-                    :type 'user-error)
-      (let ((err (should-error (call-interactively #'rat-kingdom-naur-start)
-                               :type 'user-error)))
-        (should (string-search "rat-kingdom-naur-start needs naur.el"
-                               (cadr err))))
-      (should-not (rat-kingdom-consul-list space)))))
-
 (ert-deftest rat-kingdom-naur-test-start-refuses-other-roles ()
   (rat-kingdom-naur-test--with-roles (space _path)
     (dolist (role '("consul" "rat" "naur-other"))
@@ -425,7 +408,7 @@ rat-kingdom server: %s." (rat-kingdom-king-tool-names role))
                (run (rat-kingdom-run-get space id)))
           (should (equal (plist-get run :role) "naur-explore"))
           (should (equal (plist-get run :topic) "Onboarding"))
-          (should (string-search "NAUR PART for naur-explore."
+          (should (string-search (naur-role-instructions 'naur-explore)
                                  (rat-kingdom-story-test--prompt id))))))))
 
 (ert-deftest rat-kingdom-naur-test-status-lists-them ()

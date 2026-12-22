@@ -6,7 +6,7 @@
 ;; Maintainer: Chaz Straney <chaz.straney@gmail.com>
 ;; URL: https://github.com/chazu/rat-kingdom.el
 ;; Version: 0.1.0
-;; Package-Requires: ((emacs "29.1") (vui "1.4.0"))
+;; Package-Requires: ((emacs "29.1") (vui "1.4.0") (naur "0.2.0"))
 ;; Keywords: tools, processes
 ;; SPDX-License-Identifier: GPL-3.0-or-later
 
@@ -171,7 +171,7 @@ has a br workspace, that its info/exclude says what the configuration's
 remote as :git :push-guard says, then shows each repository's ready tasks as
 `available' in the space, and starts the stories running epics have
 room for.  A repository whose workspace cannot be made is reported and
-skipped.  If naur.el is loaded, it turns on `naur-focus-mode' too."
+skipped.  It turns on `naur-focus-mode' too."
   :global t
   :group 'rat-kingdom
   (when (timerp rat-kingdom--watch-timer)
@@ -191,8 +191,7 @@ skipped.  If naur.el is loaded, it turns on `naur-focus-mode' too."
           (rat-kingdom-task-project-all space))
         (with-demoted-errors "rat-kingdom: running epics: %S"
           (rat-kingdom-epic-recover space))
-        (with-demoted-errors "rat-kingdom: turning on naur-focus-mode: %S"
-          (rat-kingdom-naur-mode-on))
+        (rat-kingdom-naur-mode-on)
         (rat-kingdom-reaction-attach space)
         (rat-kingdom--start-watch))
     (rat-kingdom-reaction-detach (rat-kingdom-space-default))

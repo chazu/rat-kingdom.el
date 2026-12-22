@@ -26,9 +26,33 @@ agent-shell's Codex support set up:
 [codex-acp](https://github.com/agentclientprotocol/codex-acp) installed
 and `agent-shell-openai-authentication` set.
 
+rat-kingdom requires [naur.el](https://github.com/chazu/naur.el) 0.2.0 or
+later, and loads it. naur.el is on no package archive, so install it from
+GitHub before rat-kingdom. With the load path:
+
 ```elisp
+(add-to-list 'load-path "/path/to/naur.el")
 (add-to-list 'load-path "/path/to/rat-kingdom.el")
 (require 'rat-kingdom)
+```
+
+With straight.el, register the recipe of naur.el first. straight.el
+cannot find naur.el on MELPA:
+
+```elisp
+(straight-use-package '(naur :host github :repo "chazu/naur.el"))
+(straight-use-package '(rat-kingdom :host github :repo "chazu/rat-kingdom.el"))
+```
+
+With use-package and straight.el:
+
+```elisp
+(use-package naur
+  :straight (:host github :repo "chazu/naur.el"))
+
+(use-package rat-kingdom
+  :straight (:host github :repo "chazu/rat-kingdom.el")
+  :after naur)
 ```
 
 `M-x rat-kingdom-king` starts the king, a Claude Code session you talk to,
@@ -796,13 +820,11 @@ reopens its buffer.
 
 ### naur.el
 
-naur.el, a separate package for theory building, is optional. If it is on the
-load path, rat-kingdom loads it (`rat-kingdom-naur.el`), offers its tools
-to the roles `naur`, `naur-survey` and `naur-explore`, together with
-`read_doc` and `note_fact`, and turns on `naur-focus-mode` when
-`rat-kingdom-mode` turns on. If naur.el is missing or fails to load,
-nothing changes and no warning is shown; `rat-kingdom-naur-available-p`
-says whether it loaded, and `rat-kingdom-naur-load-error` says why not.
+naur.el is a separate package for theory building, and a dependency of
+rat-kingdom. rat-kingdom always loads it (`rat-kingdom-naur.el`). It
+offers the tools of naur.el to the roles `naur`, `naur-survey` and
+`naur-explore`, together with `read_doc` and `note_fact`. It turns on
+`naur-focus-mode` when `rat-kingdom-mode` turns on.
 
 ### Naur sessions
 
@@ -817,11 +839,6 @@ written record. There are three roles:
 | `naur`         | the owner designs forward, from theory to code, a heading at a time | the theory, its logs and the code    |
 | `naur-survey`  | the owner writes down the theory of code that already exists, interviewed by the agent | the theory and its logs only |
 | `naur-explore` | a newcomer learns an unfamiliar codebase                         | the theory (inferred headings), its logs and learning records only |
-
-Starting one needs naur.el. Put naur.el on the load path. If you add it
-after rat-kingdom is loaded, run `M-x rat-kingdom-reload`. Without it,
-starting a naur session is refused with an error that says naur.el is
-needed.
 
 To start one, run `M-x rat-kingdom-naur-start`. It asks for a
 repository, a role and a topic (which may be empty), then shows the
@@ -1135,7 +1152,9 @@ without `:push-guard`. For example, in `.rk/config.eld`:
 
 Emacs 29.1 or later, built with SQLite support, Git, and br (Rust Beads)
 for tasks. rat-kingdom requires the package
-[vui](https://github.com/d12frosted/vui.el) 1.4.0 or later, from MELPA.
+[vui](https://github.com/d12frosted/vui.el) 1.4.0 or later, from MELPA,
+and [naur.el](https://github.com/chazu/naur.el) 0.2.0 or later, from
+GitHub (it is on no package archive).
 Starting an agent and the agent view need agent-shell. The epic plan surface and the story
 board need [a2ui](https://github.com/chazu/a2ui.el), which
 is optional.
@@ -1217,6 +1236,14 @@ Eldev gets it from MELPA (`melpa-unstable` in `Eldev`). MELPA Stable has
 only vui 1.4.0, which lacks upstream fix 6e22961 (the error boundary takes
 back hook writes). Use MELPA (unstable) as the source of vui until vui tags
 a newer release.
+
+rat-kingdom also depends on naur.el, which is on no package archive.
+Eldev clones it from GitHub and builds it as a package
+(`eldev-use-vc-repository` in `Eldev`), pinned to the full hash of the
+commit of naur.el 0.2.0. To test against another version of naur.el,
+change that hash. A test that loads rat-kingdom in a fresh `emacs -Q`
+puts naur.el's directory on its load path with
+`rat-kingdom-test-naur-directory`.
 
 The tests of the epic plan surface and the story board that draw them
 with the real a2ui are

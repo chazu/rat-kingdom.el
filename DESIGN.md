@@ -1344,7 +1344,7 @@ go, and it lets a role be denied built-in tools as well.
 | rat (worker) | one task | built: `finish`, `block`, `note_fact`, `inbox`, `read_doc` |
 | researcher | one task | built: `write_doc`, `read_doc`, `note_fact`, `inbox`, `block`, `finish` |
 | consul | one repository, until the user dismisses it | built: `write_doc` (its docs are approved at once), `read_doc`, `note_fact` |
-| naur, naur-survey, naur-explore | one repository, until the user dismisses it (as a consul) | built: naur.el's tools (`naur-tool-specs`), `read_doc`, `note_fact`; none without naur.el |
+| naur, naur-survey, naur-explore | one repository, until the user dismisses it (as a consul) | built: naur.el's tools (`naur-tool-specs`), `read_doc`, `note_fact` |
 | foreman | one epic, optional | built: `status` (its epic: the `epic_show` view and its stories' lines), `story_show`, `story_diff`, `verdict`, `tell`, `query`, `task_create` (its epic is the parent), `epic_retry`, `story_start` (for a task of its epic), `report` (to the king); every one but `query` limited to its epic |
 | ambient | one event | set by the reaction that starts it |
 
@@ -1472,7 +1472,9 @@ run keeps `rat-kingdom-naur-instructions` (the function) as
 `:instructions-function`. Its tools are naur.el's `naur-tool-specs` and
 the consul's `read_doc` and `note_fact`. `naur_start` (king: `repo`,
 `role`, optionally `topic`, `agent`) and `M-x rat-kingdom-naur-start`
-start one; both refuse with a user error if naur.el is not loaded. Story
+start one. naur.el is a required dependency of rat-kingdom (Package-Requires
+`(naur "0.2.0")`), and `rat-kingdom-naur.el` loads it with a plain
+`require`. Eldev gets it from GitHub with `eldev-use-vc-repository`. Story
 and card titles start with the role as words: Naur, Naur survey, Naur
 explore (`rat-kingdom-consul-role-title`).
 

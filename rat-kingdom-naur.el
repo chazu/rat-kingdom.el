@@ -14,12 +14,8 @@
 ;; Theory Building".  It knows nothing of rat-kingdom.  Its agents run
 ;; as rat-kingdom runs in the roles of `rat-kingdom-naur-roles'.
 ;;
-;; naur.el is optional.  This file loads it if it can.  If naur.el is
-;; not on the load path, or fails to load (as when one of its own
-;; dependencies is missing), rat-kingdom works as it does without it,
-;; and `rat-kingdom-naur-available-p' returns nil.
-;;
-;; When naur.el is loaded, this file:
+;; naur.el is a dependency of rat-kingdom, and this file requires it.
+;; This file:
 ;;
 ;; - offers each tool of `naur-tool-specs' to the roles its spec names.
 ;;   A tool's function gets an environment built from the calling run
@@ -32,19 +28,18 @@
 ;;   that naur knows where the user is looking.
 ;;
 ;; The naur roles are conversational roles (`rat-kingdom-consul-roles'),
-;; whether naur.el loaded or not, so that their runs are listed, shown
-;; and dismissed as consuls are.  A naur run lives as a consul does
-;; (rat-kingdom-consul.el): its own worktree and branch, cut from the
-;; target, push guards, its own agent-shell buffer, and at dismissal a
-;; story if its branch has commits, else its worktree and branch are
-;; removed.  It is told rk's workspace part, `rat-kingdom-naur-instructions'
-;; for `naur' or `rat-kingdom-naur-theory-instructions' for the other
-;; two, followed by naur.el's `naur-role-instructions'.
+;; so that their runs are listed, shown and dismissed as consuls are.
+;; A naur run lives as a consul does (rat-kingdom-consul.el): its own
+;; worktree and branch, cut from the target, push guards, its own
+;; agent-shell buffer, and at dismissal a story if its branch has
+;; commits, else its worktree and branch are removed.  It is told rk's
+;; workspace part, `rat-kingdom-naur-instructions' for `naur' or
+;; `rat-kingdom-naur-theory-instructions' for the other two, followed by
+;; naur.el's `naur-role-instructions'.
 ;;
-;; Starting one needs naur.el.  The user starts one with
-;; `rat-kingdom-naur-start', and the king with `naur_start'.  Both end
-;; one as they end a consul: `rat-kingdom-consul-dismiss' and
-;; `consul_dismiss'.
+;; The user starts one with `rat-kingdom-naur-start', and the king with
+;; `naur_start'.  Both end one as they end a consul:
+;; `rat-kingdom-consul-dismiss' and `consul_dismiss'.
 
 ;;; Code:
 
@@ -59,12 +54,10 @@
 (require 'rat-kingdom-reaction)
 (require 'rat-kingdom-king)
 (require 'rat-kingdom-consul)
+(require 'naur)
 
 (defvar rat-kingdom-mode)
 (declare-function rat-kingdom-mode "rat-kingdom")
-(declare-function naur-tool-specs "naur-tools" ())
-(declare-function naur-focus-mode "naur-focus" (&optional arg))
-(declare-function naur-role-instructions "naur-roles" (role))
 
 (defconst rat-kingdom-naur-roles '(naur naur-survey naur-explore)
   "The roles of naur.el's agents.
@@ -74,28 +67,6 @@
 
 (defconst rat-kingdom-naur-shared-tools '("read_doc" "note_fact")
   "The tools of a consul that the naur roles are offered too.")
-
-;;;; Loading naur.el
-
-(defvar rat-kingdom-naur-load-error nil
-  "Why naur.el did not load, as an error object, or nil.
-It is nil when naur.el loaded, and when it is not on the load path.")
-
-(defun rat-kingdom-naur--load ()
-  "Load naur.el if it is there.  Return non-nil if it is loaded.
-A missing naur.el is not an error.  Nor is a naur.el that fails to
-load: the error is kept in `rat-kingdom-naur-load-error'."
-  (setq rat-kingdom-naur-load-error nil)
-  (condition-case err
-      (require 'naur nil t)
-    (error (setq rat-kingdom-naur-load-error err)
-           nil)))
-
-(defun rat-kingdom-naur-available-p ()
-  "Return non-nil if naur.el is loaded, with the functions used here."
-  (and (featurep 'naur)
-       (fboundp 'naur-tool-specs)
-       (fboundp 'naur-focus-mode)))
 
 ;;;; The environment of a tool
 
@@ -130,40 +101,26 @@ error FUNCTION signals goes back to the agent as a failed call."
 
 (defun rat-kingdom-naur-register-tools ()
   "Offer the naur roles naur.el's tools and the shared rk tools.
-Do nothing, and return nil, if naur.el is not available.  Otherwise
-return the names of naur.el's tools.  Each spec of `naur-tool-specs'
+Return the names of naur.el's tools.  Each spec of `naur-tool-specs'
 is offered to the roles it names.  It is safe to call again, as a
 reload does: each definition replaces the one before it."
-  (when (rat-kingdom-naur-available-p)
-    (dolist (name rat-kingdom-naur-shared-tools)
-      (rat-kingdom-mcp-share-tool name 'consul rat-kingdom-naur-roles))
-    (mapcar (lambda (spec)
-              (rat-kingdom-mcp-define-tool
-               (plist-get spec :name)
-               :description (plist-get spec :description)
-               :args (plist-get spec :args)
-               :roles (plist-get spec :roles)
-               :function (rat-kingdom-naur--tool-function
-                          (plist-get spec :function)))
-              (plist-get spec :name))
-            (naur-tool-specs))))
+  (dolist (name rat-kingdom-naur-shared-tools)
+    (rat-kingdom-mcp-share-tool name 'consul rat-kingdom-naur-roles))
+  (mapcar (lambda (spec)
+            (rat-kingdom-mcp-define-tool
+             (plist-get spec :name)
+             :description (plist-get spec :description)
+             :args (plist-get spec :args)
+             :roles (plist-get spec :roles)
+             :function (rat-kingdom-naur--tool-function
+                        (plist-get spec :function)))
+            (plist-get spec :name))
+          (naur-tool-specs)))
 
 (defun rat-kingdom-naur-mode-on ()
-  "Turn on `naur-focus-mode' if naur.el is available.
+  "Turn on `naur-focus-mode'.
 `rat-kingdom-mode' calls this when it turns on."
-  (when (rat-kingdom-naur-available-p)
-    (naur-focus-mode 1)))
-
-(defun rat-kingdom-naur--require-available (what)
-  "Signal a `user-error' that WHAT needs naur.el, unless it is available."
-  (unless (rat-kingdom-naur-available-p)
-    (user-error "%s needs naur.el, which is not loaded%s. Put naur.el on \
-the load-path and run M-x rat-kingdom-reload"
-                what
-                (if rat-kingdom-naur-load-error
-                    (format " (it failed to load: %s)"
-                            (error-message-string rat-kingdom-naur-load-error))
-                  ""))))
+  (naur-focus-mode 1))
 
 ;;;; The roles
 
@@ -272,14 +229,11 @@ That is the workspace part for its role, filled in by
 `rat-kingdom-consul-instructions', followed by naur.el's
 `naur-role-instructions' for the role.  A run in `naur' is told
 `rat-kingdom-naur-instructions'; one in `naur-survey' or
-`naur-explore', `rat-kingdom-naur-theory-instructions'.  Signal an
-error if naur.el is not available."
+`naur-explore', `rat-kingdom-naur-theory-instructions'."
   (let* ((role (rat-kingdom-naur--role (plist-get run :role)))
          (template (if (eq role 'naur)
                        rat-kingdom-naur-instructions
                      rat-kingdom-naur-theory-instructions)))
-    (rat-kingdom-naur--require-available
-     (format "The %s %s" role (rat-kingdom-run-display-name run)))
     (concat (rat-kingdom-consul-instructions
              space run (string-replace "{role}" (symbol-name role) template))
             "\n\n"
@@ -290,10 +244,8 @@ error if naur.el is not available."
 (cl-defun rat-kingdom-naur-begin (space repo role &key topic agent model)
   "Start a naur run in ROLE in SPACE for the registered repository REPO.
 ROLE is a symbol or string of `rat-kingdom-naur-roles'.  TOPIC, AGENT
-and MODEL are as for `rat-kingdom-consul-begin'.  Signal a
-`user-error' if naur.el is not available.  Return the run's id."
+and MODEL are as for `rat-kingdom-consul-begin'.  Return the run's id."
   (let ((role (rat-kingdom-naur--role role)))
-    (rat-kingdom-naur--require-available (format "Starting a %s run" role))
     (rat-kingdom-consul-begin space repo :role role :topic topic
                               :agent agent :model model
                               :instructions 'rat-kingdom-naur-instructions)))
@@ -306,7 +258,7 @@ owner; naur-survey writes down the theory of existing code with the owner; \
 naur-explore helps a newcomer learn the codebase. You do not drive it, \
 review it or relay messages to it. Its commits become a story for you to \
 review when it is dismissed with consul_dismiss. Start one when the user \
-asks for one. It needs naur.el."
+asks for one."
     '((:name "repo" :type string :description "The repository's name.")
       (:name "role" :type string
        :description "naur, naur-survey or naur-explore.")
@@ -326,22 +278,18 @@ configured :agents :consul for the repository."))
   "Start a naur run in ROLE for REPO, and show its buffer.
 ROLE is `naur', `naur-survey' or `naur-explore'; see
 `rat-kingdom-naur-roles'.  TOPIC, if not empty, is what you want to
-work on.  End the run with `rat-kingdom-consul-dismiss'.  This needs
-naur.el."
+work on.  End the run with `rat-kingdom-consul-dismiss'."
   (interactive
-   (progn
-     (rat-kingdom-naur--require-available "rat-kingdom-naur-start")
-     (let ((names (mapcar (lambda (repo) (plist-get repo :name))
-                          (rat-kingdom-repo-list (rat-kingdom-space-default)))))
-       (unless names
-         (user-error "Register a repository first: M-x rat-kingdom-add-repo"))
-       (list (completing-read "Repository: " names nil t)
-             (intern (completing-read "Role: "
-                                      (mapcar #'symbol-name
-                                              rat-kingdom-naur-roles)
-                                      nil t nil nil "naur"))
-             (read-string "Topic (may be empty): ")))))
-  (rat-kingdom-naur--require-available "rat-kingdom-naur-start")
+   (let ((names (mapcar (lambda (repo) (plist-get repo :name))
+                        (rat-kingdom-repo-list (rat-kingdom-space-default)))))
+     (unless names
+       (user-error "Register a repository first: M-x rat-kingdom-add-repo"))
+     (list (completing-read "Repository: " names nil t)
+           (intern (completing-read "Role: "
+                                    (mapcar #'symbol-name
+                                            rat-kingdom-naur-roles)
+                                    nil t nil nil "naur"))
+           (read-string "Topic (may be empty): "))))
   (unless rat-kingdom-mode
     (rat-kingdom-mode 1))
   (let* ((space (rat-kingdom-space-default))
@@ -356,7 +304,6 @@ naur.el."
                    "no reason was recorded")))
     id))
 
-(rat-kingdom-naur--load)
 (rat-kingdom-naur-register-tools)
 
 (provide 'rat-kingdom-naur)
