@@ -28,8 +28,9 @@
 ;; a commit.  A rat has `read_doc' too.  The king has `doc_list',
 ;; `doc_show' and `doc_forget', and sees a story's docs in `story_show'
 ;; and `story_diff'.  A consul (rat-kingdom-consul.el) has `write_doc'
-;; and `read_doc'; its docs are approved when written, since the user
-;; asked for them, and belong to no story.
+;; and `read_doc'; its docs, like those of a run in any conversational
+;; role, are approved when written, since the user asked for them, and
+;; belong to no story.
 ;;
 ;; A pass verdict on a story approves its drafts, in the transaction
 ;; that moves the story on (`rat-kingdom-story-verdict-functions').
@@ -147,13 +148,14 @@ ACTOR is recorded as who wrote it.  Return the new tuple."
 TITLE and BODY are required; TOPIC is a few words.  Without ID the doc
 is new; with it, the doc ID of RUN's repository is replaced whole,
 keeping its id.  Either way it is a draft of RUN's story.  RUN must be
-its story's working run, or a consul (rat-kingdom-consul.el), whose
+its story's working run, or a consul (rat-kingdom-consul.el) or a run
+in another conversational role (`rat-kingdom-consul-role-p'), whose
 docs, written with the user, are approved at once and belong to no
 story."
   (let ((title (rat-kingdom-doc--text title))
         (body (rat-kingdom-doc--text body))
         (repo (plist-get run :repo))
-        (consul (equal (plist-get run :role) "consul")))
+        (consul (rat-kingdom-consul-role-p (plist-get run :role))))
     (unless (or consul
                 (and (plist-get run :story)
                      (rat-kingdom-run--story-waiting-p space run)))
@@ -207,7 +209,7 @@ Return the doc's tuple.  Signal an error if ID is not a live doc."
                      :body (alist-get 'body arguments)
                      :topic (alist-get 'topic arguments)
                      :id revising)))
-    (if (equal (plist-get run :role) "consul")
+    (if (rat-kingdom-consul-role-p (plist-get run :role))
         (format "%s doc %s: %s. It is approved, so every later worker in %s \
 is told of it. To revise it, call write_doc again with the id %s."
                 (if revising "Revised" "Wrote")

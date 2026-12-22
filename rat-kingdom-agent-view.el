@@ -115,10 +115,10 @@ See `display-buffer' for the format."
   "How cards are ordered.
 `stable' keeps creation order, so a card never moves under you.
 `attention' puts sessions waiting on you first, then working ones.
-`role' puts the rat-kingdom king first, then consuls, then the
-foremen and workers of each repository, a repository at a time, and
-last the sessions that rat-kingdom does not run.  Cards in one group
-keep creation order."
+`role' puts the rat-kingdom king first, then consuls (and runs in other
+conversational roles), then the foremen and workers of each
+repository, a repository at a time, and last the sessions that
+rat-kingdom does not run.  Cards in one group keep creation order."
   :type '(choice (const :tag "Creation order" stable)
                  (const :tag "Needs attention first" attention)
                  (const :tag "By rat-kingdom role" role)))
@@ -554,7 +554,8 @@ The value is a property list, as `rat-kingdom-buffer-run' describes:
   "Return the title of the card of RUN, or nil if it has none.
 That is King, S-3a9c · Pip-3a9c: Fix the parser for a worker,
 Foreman Whiskers-T-1: Faster builds, or Consul Scamper-5c1e: The
-release plan."
+release plan.  A run in another conversational role is named as a
+consul is, with its role for the word Consul."
   (let* ((name (or (plist-get run :name) (plist-get run :id)))
          (title (plist-get run :title))
          (text (pcase (plist-get run :role)
@@ -566,8 +567,10 @@ release plan."
                           (and title (concat ": " title))))
                  ('foreman (concat "Foreman " name
                                    (and title (concat ": " title))))
-                 ('consul (concat "Consul " name
-                                  (and title (concat ": " title)))))))
+                 ((and (pred rat-kingdom-consul-role-p) role)
+                  (let ((word (symbol-name role)))
+                    (concat (upcase (substring word 0 1)) (substring word 1)
+                            " " name (and title (concat ": " title))))))))
     (unless (or (null text) (string-empty-p text))
       text)))
 
@@ -858,14 +861,14 @@ FORMAT is as `rat-kingdom-agent-view-card-header-format' describes."
 (defun rat-kingdom-agent-view--role-key (session)
   "Return the sort key of SESSION under the `role' order.
 The key is (GROUP REPO RANK).  GROUP is 0 for the king, 1 for a
-consul, 2 for a foreman or a worker, and 3 for a session that is no
-rat-kingdom run.  REPO is the run's repository, so that the runs of
-one repository come together.  RANK puts a foreman before the
-workers of its repository."
+consul or a run in another conversational role, 2 for a foreman or a
+worker, and 3 for a session that is no rat-kingdom run.  REPO is the
+run's repository, so that the runs of one repository come together.
+RANK puts a foreman before the workers of its repository."
   (let ((run (rat-kingdom-agent-view-run session)))
     (pcase (plist-get run :role)
       ('king '(0 "" 0))
-      ('consul '(1 "" 0))
+      ((pred rat-kingdom-consul-role-p) '(1 "" 0))
       ('nil '(3 "" 0))
       (role (list 2 (or (plist-get run :repo) "")
                   (if (eq role 'foreman) 0 1))))))
@@ -963,7 +966,7 @@ fresh conversation and lose the session rat-kingdom resumes it from"
   "Return the label of the button that stops RUN, or nil if none does."
   (pcase (plist-get run :role)
     ((or 'rat 'researcher 'foreman) "Stop")
-    ('consul "Dismiss")))
+    ((pred rat-kingdom-consul-role-p) "Dismiss")))
 
 (defun rat-kingdom-agent-view--reactions (space)
   "Fire the reactions of SPACE when rat-kingdom is on."
@@ -973,8 +976,9 @@ fresh conversation and lose the session rat-kingdom resumes it from"
 (defun rat-kingdom-agent-view--stop-run (run)
   "Stop RUN through rat-kingdom, after asking.
 A worker is stopped with `rat-kingdom-run-stop', so its run is
-stopped, not exited.  A consul is dismissed as `consul_dismiss' does,
-and a foreman stopped as `foreman_stop' does.  The king is refused."
+stopped, not exited.  A consul, or a run in another conversational
+role, is dismissed as `consul_dismiss' does, and a foreman stopped as
+`foreman_stop' does.  The king is refused."
   (let ((space (rat-kingdom-space-default))
         (id (plist-get run :id))
         (name (or (plist-get run :name) (plist-get run :id))))
@@ -989,8 +993,8 @@ and a foreman stopped as `foreman_stop' does.  The king is refused."
          (rat-kingdom-agent-view--reactions space)
          (message "Stopped the worker %s of the story %s"
                   name (plist-get run :story))))
-      ('consul
-       (when (y-or-n-p (format "Dismiss the consul %s? " name))
+      ((and (pred rat-kingdom-consul-role-p) role)
+       (when (y-or-n-p (format "Dismiss the %s %s? " role name))
          (rat-kingdom-consul-dismiss id)))
       ('foreman
        (let ((epic (or (plist-get (rat-kingdom-run-get space id) :epic)

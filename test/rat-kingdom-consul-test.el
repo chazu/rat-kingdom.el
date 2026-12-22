@@ -18,6 +18,7 @@
 (require 'rat-kingdom-story-test)
 (require 'rat-kingdom-king-test)
 (require 'rat-kingdom-reload-test)
+(require 'rat-kingdom-buffer-run-test)
 
 (defmacro rat-kingdom-consul-test-with-repo (vars &rest body)
   "Run BODY with VARS, (SPACE PATH), a repository \"demo\" and the king.
@@ -428,6 +429,250 @@ restarted; you are still the consul %s for demo"
         (mapc (lambda (buffer)
                 (when (buffer-live-p buffer) (kill-buffer buffer)))
               buffers)))))
+
+;;;; Another conversational role
+;;
+;; The role sage is made up here: it is registered in the tests only,
+;; and offered the consul's tools and one of its own.
+
+(defmacro rat-kingdom-consul-test-with-sage (vars &rest body)
+  "Run BODY as `rat-kingdom-consul-test-with-repo' does, with VARS.
+The conversational role `sage' is registered, with the tool
+sage_ponder of its own and the consul's tools."
+  (declare (indent 1) (debug t))
+  `(let ((rat-kingdom-consul-roles (append rat-kingdom-consul-roles '(sage)))
+         (rat-kingdom-mcp--role-parents
+          (copy-sequence rat-kingdom-mcp--role-parents))
+         (rat-kingdom-mcp--tools (copy-sequence rat-kingdom-mcp--tools)))
+     (rat-kingdom-mcp-define-tool
+      "sage_ponder" :description "Ponder." :roles '(sage)
+      :function (lambda (context _arguments)
+                  (format "%s pondered." (plist-get context :run))))
+     (rat-kingdom-mcp-inherit-tools 'sage 'consul)
+     (rat-kingdom-consul-test-with-repo ,vars
+       ,@body)))
+
+(defconst rat-kingdom-consul-test--sage-template
+  "You are {name}, a sage for {repo}.{topic} Your tools: {tools}."
+  "What a sage started with a template is told.")
+
+(defun rat-kingdom-consul-test--sage-instructions (_space run)
+  "Return what the sage RUN is told, for a sage started with a function."
+  (format "You are %s, a sage of %s." (rat-kingdom-run-display-name run)
+          (plist-get run :repo)))
+
+(defun rat-kingdom-consul-test--begin-sage (space &rest arguments)
+  "Begin a sage in demo in SPACE with ARGUMENTS and return its run record."
+  (let ((id (apply #'rat-kingdom-consul-begin space "demo" :role 'sage
+                   arguments)))
+    (rat-kingdom-reaction-run space)
+    (rat-kingdom-run-get space id)))
+
+(ert-deftest rat-kingdom-consul-test-role-p ()
+  (should (rat-kingdom-consul-role-p 'consul))
+  (should (rat-kingdom-consul-role-p "consul"))
+  (dolist (role '(king rat researcher foreman sage nil "sage" "king"))
+    (should-not (rat-kingdom-consul-role-p role)))
+  (let ((rat-kingdom-consul-roles '(consul sage)))
+    (should (rat-kingdom-consul-role-p 'sage))
+    (should (rat-kingdom-consul-role-p "sage"))))
+
+(ert-deftest rat-kingdom-consul-test-inherited-tools ()
+  (let ((rat-kingdom-mcp--role-parents
+         (copy-sequence rat-kingdom-mcp--role-parents))
+        (rat-kingdom-mcp--tools (copy-sequence rat-kingdom-mcp--tools))
+        (consul-tools (rat-kingdom-mcp-tool-names 'consul)))
+    (should-not (rat-kingdom-mcp-tool-names 'sage))
+    (rat-kingdom-mcp-inherit-tools 'sage 'consul)
+    (should (equal (rat-kingdom-mcp-tool-names 'sage) consul-tools))
+    ;; Its own tool of a name the consul has wins, and the consul keeps
+    ;; its own.
+    (let ((own (rat-kingdom-mcp-define-tool
+                "read_doc" :description "The sage's." :roles '(sage)
+                :function #'ignore)))
+      (should (eql (cl-count "read_doc" (rat-kingdom-mcp-tool-names 'sage)
+                             :test #'equal)
+                   1))
+      (should (memq own (rat-kingdom-mcp--tools-for 'sage)))
+      (should-not (memq own (rat-kingdom-mcp--tools-for 'consul)))
+      (should (equal (rat-kingdom-mcp-tool-names 'consul) consul-tools)))
+    ;; Parents may be replaced, or taken away.
+    (rat-kingdom-mcp-inherit-tools 'sage)
+    (should (equal (rat-kingdom-mcp-tool-names 'sage) '("read_doc")))))
+
+(ert-deftest rat-kingdom-consul-test-another-role-starts-and-is-listed ()
+  (rat-kingdom-consul-test-with-sage (space path)
+    (let* ((consul (rat-kingdom-consul-test--start space))
+           (sage (rat-kingdom-consul-test--begin-sage
+                  space :topic "The parser"
+                  :instructions rat-kingdom-consul-test--sage-template))
+           (id (plist-get sage :id))
+           (name (rat-kingdom-run-display-name sage))
+           (prompt (rat-kingdom-story-test--prompt id)))
+      ;; A run like a consul's, in its own role.
+      (should (string-match-p "\\`C-[0-9a-f]\\{4\\}\\'" id))
+      (should (equal (plist-get sage :role) "sage"))
+      (should (equal (plist-get sage :topic) "The parser"))
+      (should (equal (plist-get sage :state) "working"))
+      (should (equal (plist-get sage :branch)
+                     (format "rats/consul-%s-%s"
+                             (downcase (plist-get sage :name))
+                             (substring id 2))))
+      (should (equal (plist-get sage :worktree)
+                     (expand-file-name (format "worktrees/demo/%s" id)
+                                       rat-kingdom-directory)))
+      (should (rat-kingdom-git-push-guarded-p path (plist-get sage :branch)))
+      (should-not (equal (plist-get sage :name) (plist-get consul :name)))
+      ;; Told its own instructions, with its own tools; the run keeps
+      ;; the template.
+      (should (equal (plist-get sage :instructions)
+                     rat-kingdom-consul-test--sage-template))
+      (should (string-prefix-p
+               (format "You are %s, a sage for demo.\n\nThe user wants to \
+talk about: The parser Your tools: %s."
+                       name (rat-kingdom-king-tool-names 'sage))
+               prompt))
+      ;; The consul's tools and its own; the consul's are unchanged.
+      (should (equal (sort (copy-sequence (rat-kingdom-mcp-tool-names 'sage))
+                           #'string<)
+                     '("note_fact" "read_doc" "sage_ponder" "write_doc")))
+      (should (equal (sort (copy-sequence (rat-kingdom-mcp-tool-names 'consul))
+                           #'string<)
+                     '("note_fact" "read_doc" "write_doc")))
+      (should (equal (rat-kingdom-consul-test--call sage "sage_ponder")
+                     (cons (format "%s pondered." id) nil)))
+      (should (cdr (rat-kingdom-consul-test--call consul "sage_ponder")))
+      (should (cdr (rat-kingdom-consul-test--call sage "finish")))
+      ;; Its docs are approved, as a consul's are.
+      (let ((answer (rat-kingdom-consul-test--call
+                     sage "write_doc" '(title . "Parsing") '(body . "LL(1)."))))
+        (should-not (cdr answer))
+        (should (string-search "It is approved" (car answer))))
+      ;; Listed with the consuls, and in status with its role.
+      (should (equal (mapcar (lambda (run) (plist-get run :id))
+                             (rat-kingdom-consul-list space))
+                     (list (plist-get consul :id) id)))
+      (should (equal (plist-get (rat-kingdom-consul-get space id) :id) id))
+      (let ((status (rat-kingdom-king-test--ok "status")))
+        (should (string-search (format "- %s %s [demo] working, "
+                                       (plist-get consul :id)
+                                       (rat-kingdom-run-display-name consul))
+                               status))
+        (should (string-search (format "- %s %s (sage) [demo] working, " id
+                                       name)
+                               status)))
+      ;; Its name is held while it lives.
+      (should (member (plist-get sage :name)
+                      (rat-kingdom-run--held-names space)))
+      ;; Its buffer is named with its role.
+      (should (equal (rat-kingdom-agent-shell--buffer-name sage)
+                     (format "sage %s" (rat-kingdom-run-label sage)))))))
+
+(ert-deftest rat-kingdom-consul-test-another-role-is-refused-unregistered ()
+  (rat-kingdom-consul-test-with-repo (space _path)
+    (should-error (rat-kingdom-consul-begin space "demo" :role 'sage))
+    (should-error (rat-kingdom-consul-begin space "demo" :role 'rat))
+    (should-error (rat-kingdom-consul-begin space "demo"
+                                            :instructions (lambda (_s _r) "x")))
+    (should-not (rat-kingdom-consul-list space))
+    (should-not (cl-remove "king" (rat-kingdom-run-list space)
+                           :key (lambda (run) (plist-get run :id))
+                           :test #'equal))))
+
+(ert-deftest rat-kingdom-consul-test-another-role-in-buffer-run ()
+  (rat-kingdom-consul-test-with-sage (space _path)
+    (let* ((sage (rat-kingdom-consul-test--begin-sage space :topic "Grammars"))
+           (id (plist-get sage :id)))
+      (rat-kingdom-buffer-run-test--with-buffer buffer id
+        (should (equal (rat-kingdom-buffer-run buffer)
+                       (list :role 'sage :id id
+                             :name (rat-kingdom-run-display-name sage)
+                             :story nil :step nil :title "Grammars"
+                             :repo "demo" :state "working")))))))
+
+(ert-deftest rat-kingdom-consul-test-another-role-taken-up-again ()
+  (rat-kingdom-consul-test-with-sage (space _path)
+    (let* ((sage (rat-kingdom-consul-test--begin-sage
+                  space :topic "Kept"
+                  :instructions 'rat-kingdom-consul-test--sage-instructions))
+           (id (plist-get sage :id))
+           (name (rat-kingdom-run-display-name sage)))
+      (should (string-prefix-p (format "You are %s, a sage of demo." name)
+                               (rat-kingdom-story-test--prompt id)))
+      (should (equal (plist-get sage :instructions-function)
+                     "rat-kingdom-consul-test--sage-instructions"))
+      (rat-kingdom-run-update space id :session-id "sage-session")
+      ;; Emacs stops: its agent is gone, its run still working.
+      (remhash id rat-kingdom-run--handles)
+      (let ((found (rat-kingdom-reconcile)))
+        (should (equal (plist-get found :consuls) (list id))))
+      (rat-kingdom-reaction-run space)
+      (let ((run (rat-kingdom-run-get space id))
+            (started (car (car rat-kingdom-story-test--started))))
+        (should (rat-kingdom-run-live-p id))
+        (should (equal (plist-get started :resume) "sage-session"))
+        (dolist (key '(:role :name :topic :branch :worktree :target :started
+                             :agent :instructions-function))
+          (should (equal (plist-get run key) (plist-get sage key))))
+        (should (string-prefix-p (format "[rat-kingdom] Your session was \
+restarted; you are still the sage %s for demo"
+                                         name)
+                                 (rat-kingdom-story-test--prompt id))))
+      ;; One with no session is told its own instructions again.
+      (rat-kingdom-run-exited id)
+      (rat-kingdom-run-update space id :session-id nil)
+      (rat-kingdom-consul-reopen space id)
+      (should (rat-kingdom-run-live-p id))
+      (should (string-prefix-p (format "You are %s, a sage of demo." name)
+                               (rat-kingdom-story-test--prompt id))))))
+
+(ert-deftest rat-kingdom-consul-test-another-role-dismissed-into-a-story ()
+  (rat-kingdom-consul-test-with-sage (space path)
+    (let* ((sage (rat-kingdom-consul-test--begin-sage space))
+           (id (plist-get sage :id))
+           (worktree (plist-get sage :worktree))
+           (branch (plist-get sage :branch)))
+      (rat-kingdom-story-test--commit worktree "a.txt" "a\n" "First change")
+      (with-temp-file (expand-file-name "draft.md" worktree)
+        (insert "half done\n"))
+      (let ((refused (rat-kingdom-consul-test--dismiss sage)))
+        (should (cdr refused))
+        (should (string-search (format "Not dismissed: the sage %s has \
+uncommitted changes"
+                                       (rat-kingdom-run-label sage))
+                               (car refused))))
+      (let ((answer (rat-kingdom-consul-test--dismiss sage '(force . "true"))))
+        (should-not (cdr answer))
+        (should (string-search (format "Dismissed the sage %s. Its \
+uncommitted changes were committed first, as work in progress. Its 2 commits \
+on %s became the story"
+                                       (rat-kingdom-run-label sage) branch)
+                               (car answer))))
+      (should (member id rat-kingdom-story-test--stopped))
+      (should-not (rat-kingdom-run-get space id))
+      (should-not (rat-kingdom-consul-list space))
+      (should (string-prefix-p
+               "WIP: uncommitted work of the sage"
+               (rat-kingdom-git path "log" "-1" "--format=%s" branch)))
+      (let ((payload (plist-get (car (rat-kingdom-story-list space)) :payload)))
+        (should (equal (plist-get payload :title)
+                       (format "Sage %s: First change"
+                               (rat-kingdom-run-display-name sage))))
+        (should (equal (plist-get payload :branch) branch))
+        (should (string-search "Work the sage" (plist-get payload :description)))))))
+
+(ert-deftest rat-kingdom-consul-test-another-role-dismissed-without-commits ()
+  (rat-kingdom-consul-test-with-sage (space path)
+    (let* ((sage (rat-kingdom-consul-test--begin-sage space))
+           (branch (plist-get sage :branch)))
+      (should (equal (rat-kingdom-consul-end space (plist-get sage :name))
+                     (format "Dismissed the sage %s. It made no commits, so \
+its worktree and its branch %s are removed."
+                             (rat-kingdom-run-label sage) branch)))
+      (should-not (file-directory-p (plist-get sage :worktree)))
+      (should-not (rat-kingdom-git-ok-p path "rev-parse" "--verify" "--quiet"
+                                        (concat "refs/heads/" branch)))
+      (should-not (rat-kingdom-story-list space)))))
 
 ;;;; Reloading
 
