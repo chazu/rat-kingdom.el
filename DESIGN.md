@@ -1340,10 +1340,11 @@ go, and it lets a role be denied built-in tools as well.
 
 | Role | Lifetime | Tools |
 |---|---|---|
-| king | long-lived, global, no worktree | built: `status` (with the tracker tasks available, each with its epic and agent), `repo_add`, `repo_sync`, `workflow_list`, `story_start` (optionally from a `task`, with an `agent` and a `model`; a task's `rk-agent:` and `rk-workflow:` labels are the defaults), `story_show`, `story_diff`, `story_move`, `story_cancel`, `verdict`, `publish`, `query`, `fact_forget`, `task_create`, `epic_create`, `epic_propose` (the epic plan surface, 14.1), `epic_start` (optionally with a `feature_branch`, and a `foreman`), `epic_pause`, `epic_resume`, `epic_cancel`, `epic_retry`, `epic_show`, `epic_diff`, `epic_verdict` (section 10), `tell`, `foreman_start`, `foreman_stop`, `consul_start`, `consul_dismiss`, `config_show` and `config_set` (7.3), `doc_list`, `doc_show` and `doc_forget` (7.1), `story_signal` (7.1), `issue_show` (the issue inspector, 14.1), `ledger_show` (the epic ledger, 14.1), `compact_self` (below); `story_start` also takes a rarely needed `target`; built (step 8): `mixins` and `git` on `repo_add` |
+| king | long-lived, global, no worktree | built: `status` (with the tracker tasks available, each with its epic and agent), `repo_add`, `repo_sync`, `workflow_list`, `story_start` (optionally from a `task`, with an `agent` and a `model`; a task's `rk-agent:` and `rk-workflow:` labels are the defaults), `story_show`, `story_diff`, `story_move`, `story_cancel`, `verdict`, `publish`, `query`, `fact_forget`, `task_create`, `epic_create`, `epic_propose` (the epic plan surface, 14.1), `epic_start` (optionally with a `feature_branch`, and a `foreman`), `epic_pause`, `epic_resume`, `epic_cancel`, `epic_retry`, `epic_show`, `epic_diff`, `epic_verdict` (section 10), `tell`, `foreman_start`, `foreman_stop`, `consul_start`, `naur_start`, `consul_dismiss` (any conversational run), `config_show` and `config_set` (7.3), `doc_list`, `doc_show` and `doc_forget` (7.1), `story_signal` (7.1), `issue_show` (the issue inspector, 14.1), `ledger_show` (the epic ledger, 14.1), `compact_self` (below); `story_start` also takes a rarely needed `target`; built (step 8): `mixins` and `git` on `repo_add` |
 | rat (worker) | one task | built: `finish`, `block`, `note_fact`, `inbox`, `read_doc` |
 | researcher | one task | built: `write_doc`, `read_doc`, `note_fact`, `inbox`, `block`, `finish` |
 | consul | one repository, until the user dismisses it | built: `write_doc` (its docs are approved at once), `read_doc`, `note_fact` |
+| naur, naur-survey, naur-explore | one repository, until the user dismisses it (as a consul) | built: naur.el's tools (`naur-tool-specs`), `read_doc`, `note_fact`; none without naur.el |
 | foreman | one epic, optional | built: `status` (its epic: the `epic_show` view and its stories' lines), `story_show`, `story_diff`, `verdict`, `tell`, `query`, `task_create` (its epic is the parent), `epic_retry`, `story_start` (for a task of its epic), `report` (to the king); every one but `query` limited to its epic |
 | ambient | one event | set by the reaction that starts it |
 
@@ -1455,6 +1456,25 @@ Lifecycle:
   off is taken up again in its session, with its name, on reconcile
   (`rat-kingdom-consul-reconcile`); `M-x rat-kingdom-consul-show` shows
   its buffer, starting it again if its agent ended.
+
+**Built: naur sessions** (`rat-kingdom-naur.el`). The roles `naur`,
+`naur-survey` and `naur-explore` are conversational roles
+(`rat-kingdom-consul-roles`), so a run in one of them uses the consul's
+lifecycle above: its id, name, worktree, branch, push guards, buffer,
+status line (with its role in parentheses, under "Consuls and naur
+sessions"), restarts and dismissal with `consul_dismiss`. Only what it
+is told and its tools differ. It is told rk's workspace part, then
+naur.el's `(naur-role-instructions ROLE)`. The workspace part is
+`rat-kingdom-naur-instructions` for `naur`, which may change code, and
+`rat-kingdom-naur-theory-instructions` for `naur-survey` and
+`naur-explore`, which write only the theory document and its logs. The
+run keeps `rat-kingdom-naur-instructions` (the function) as
+`:instructions-function`. Its tools are naur.el's `naur-tool-specs` and
+the consul's `read_doc` and `note_fact`. `naur_start` (king: `repo`,
+`role`, optionally `topic`, `agent`) and `M-x rat-kingdom-naur-start`
+start one; both refuse with a user error if naur.el is not loaded. Story
+and card titles start with the role as words: Naur, Naur survey, Naur
+explore (`rat-kingdom-consul-role-title`).
 
 **Built:** `query` (`rat-kingdom-fact.el`) is the king's read-only look
 into the space (5.5). It takes a `category`, which must be a known one,

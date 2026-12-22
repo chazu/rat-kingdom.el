@@ -58,7 +58,8 @@
 ;; here that lists, takes up again, shows or dismisses consuls does so
 ;; for every conversational role.  A
 ;; conversational role is offered the tools defined for it; with
-;; `rat-kingdom-mcp-inherit-tools' it is offered the consul's too.
+;; `rat-kingdom-mcp-share-tool' it may be offered some of the consul's
+;; too.
 
 ;;; Code:
 
@@ -158,9 +159,8 @@ by the names of the consul's tools."
   (format "%s" (or (plist-get run :role) 'consul)))
 
 (defun rat-kingdom-consul--title-role (run)
-  "Return the role of RUN with a capital letter, as Consul."
-  (let ((role (rat-kingdom-consul--role run)))
-    (concat (upcase (substring role 0 1)) (substring role 1))))
+  "Return the role of RUN as a title starts with it, as Naur survey."
+  (rat-kingdom-consul-role-title (rat-kingdom-consul--role run)))
 
 (defun rat-kingdom-consul-list (space)
   "Return the run records of the consuls in SPACE, oldest first.
@@ -186,7 +186,8 @@ ID may also be the consul's name, as Pip, or its display name."
 (defun rat-kingdom-consul--require (space id)
   "Return the run record of the consul ID in SPACE, or signal an error."
   (or (rat-kingdom-consul-get space id)
-      (error "There is no consul %s; status lists them" id)))
+      (error "There is no consul or other conversational run %s, such as \
+a naur session; status lists them" id)))
 
 (defun rat-kingdom-consul--state (run)
   "Return the state of the consul RUN in words, as status shows it."
@@ -237,8 +238,9 @@ They are the commits its target lacks.  Return 0 if the branch is gone."
   "Return the section of status that lists the consuls in SPACE, or nil.
 For `rat-kingdom-king-status-functions'."
   (when-let* ((consuls (rat-kingdom-consul-list space)))
-    (concat "Consuls (each talks with the user in its own buffer; you do not \
-drive them; consul_dismiss ends one):\n"
+    (concat "Consuls and naur sessions (each talks with the user in its own \
+buffer; you do not drive them; consul_dismiss ends one; a role in \
+parentheses names a run that is not a consul):\n"
             (mapconcat (lambda (run) (rat-kingdom-consul--line space run))
                        consuls "\n"))))
 
@@ -437,6 +439,8 @@ function" role))
 
 (define-minor-mode rat-kingdom-consul-mode
   "Mark the buffer of a consul, where the user talks to it.
+The buffer of a run in another conversational role, such as a naur
+session, is marked too.
 \\<rat-kingdom-consul-mode-map>\\[rat-kingdom-consul-dismiss] dismisses it."
   :lighter " Consul"
   :keymap rat-kingdom-consul-mode-map
@@ -665,13 +669,15 @@ configured :agents :consul for the repository.")
     (rat-kingdom-consul-start-answer space id)))
 
 (rat-kingdom-king--deftool "consul_dismiss"
-    "Dismiss a consul when the user is done with it. Its agent is stopped. \
-If it committed work, that becomes a story that you review and merge as \
-usual; if not, its worktree and branch are removed. Its docs stay. It is \
-refused if the consul has uncommitted changes, unless force is given, which \
-commits them first."
+    "Dismiss a consul, or any other conversational run such as a naur \
+session, when the user is done with it. Its agent is stopped. If it \
+committed work, that becomes a story that you review and merge as usual; \
+if not, its worktree and branch are removed. Its docs stay. It is refused \
+if the run has uncommitted changes, unless force is given, which commits \
+them first."
     '((:name "consul" :type string
-       :description "The consul's id, like C-1a2b, or its name.")
+       :description "The id of the consul or naur session, like C-1a2b, \
+or its name.")
       (:name "force" :type string :optional t
        :description "true to commit uncommitted changes as work in \
 progress and dismiss it anyway. Default false."))
@@ -684,12 +690,13 @@ progress and dismiss it anyway. Default false."))
 ;;;; Commands
 
 (defun rat-kingdom-consul--read (prompt)
-  "Read the id of a consul with PROMPT.
-The consul of the current buffer, if it is one's, is the default."
+  "Read the id of a consul, or another conversational run, with PROMPT.
+The run of the current buffer, if it is one's, is the default."
   (let* ((consuls (rat-kingdom-consul-list (rat-kingdom-space-default)))
          (choices (mapcar (lambda (run)
-                            (cons (format "%s  %s [%s]%s"
+                            (cons (format "%s  %s %s [%s]%s"
                                           (plist-get run :id)
+                                          (rat-kingdom-consul--role run)
                                           (rat-kingdom-run-display-name run)
                                           (plist-get run :repo)
                                           (if-let* ((topic (plist-get run :topic)))
@@ -699,7 +706,7 @@ The consul of the current buffer, if it is one's, is the default."
                           consuls))
          (default (car (rassoc rat-kingdom-consul--buffer-id choices))))
     (unless choices
-      (user-error "There is no consul"))
+      (user-error "There is no consul or naur session"))
     (cdr (assoc (completing-read (format-prompt prompt default) choices nil t
                                  nil nil default)
                 choices))))
@@ -730,8 +737,10 @@ TOPIC, if not empty, is what you want to talk about."
 
 ;;;###autoload
 (defun rat-kingdom-consul-show (consul)
-  "Show the buffer of CONSUL, starting its agent again if it is not running."
-  (interactive (list (rat-kingdom-consul--read "Show consul")))
+  "Show the buffer of CONSUL, starting its agent again if it is not running.
+CONSUL is a consul or any other conversational run, such as a naur
+session."
+  (interactive (list (rat-kingdom-consul--read "Show consul or naur session")))
   (if-let* ((buffer (rat-kingdom-consul-reopen (rat-kingdom-space-default)
                                                consul)))
       (pop-to-buffer buffer)
@@ -740,10 +749,13 @@ TOPIC, if not empty, is what you want to talk about."
 ;;;###autoload
 (defun rat-kingdom-consul-dismiss (consul &optional force)
   "Dismiss CONSUL: stop it, and make its commits a story for the king.
-With a prefix argument FORCE, commit its uncommitted changes first, as
-work in progress; without, they stop the dismissal.  In a consul's
-buffer, that consul is the default.  Show the answer and return it."
-  (interactive (list (rat-kingdom-consul--read "Dismiss consul")
+CONSUL is a consul or any other conversational run, such as a naur
+session (`rat-kingdom-consul-roles'), given by its id or name.  With a
+prefix argument FORCE, commit its uncommitted changes first, as work in
+progress; without, they stop the dismissal.  In the buffer of such a
+run, that run is the default.  Show the answer and return it."
+  (interactive (list (rat-kingdom-consul--read
+                      "Dismiss consul or naur session")
                      current-prefix-arg))
   (let* ((space (rat-kingdom-space-default))
          (answer (rat-kingdom-consul-end space consul force)))

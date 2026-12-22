@@ -74,6 +74,7 @@
 (declare-function rat-kingdom-board "rat-kingdom-board")
 (declare-function rat-kingdom-board-show-story "rat-kingdom-board")
 (declare-function rat-kingdom-consul-dismiss "rat-kingdom-consul")
+(declare-function rat-kingdom-consul-role-title "rat-kingdom-mcp")
 (declare-function rat-kingdom-foreman-stop "rat-kingdom-foreman")
 (declare-function rat-kingdom-reaction-run "rat-kingdom-reaction")
 (declare-function rat-kingdom-run-get "rat-kingdom-run")
@@ -555,7 +556,8 @@ The value is a property list, as `rat-kingdom-buffer-run' describes:
 That is King, S-3a9c · Pip-3a9c: Fix the parser for a worker,
 Foreman Whiskers-T-1: Faster builds, or Consul Scamper-5c1e: The
 release plan.  A run in another conversational role is named as a
-consul is, with its role for the word Consul."
+consul is, with its role for the word Consul, as Naur survey
+Scamper-5c1e: The parser (`rat-kingdom-consul-role-title')."
   (let* ((name (or (plist-get run :name) (plist-get run :id)))
          (title (plist-get run :title))
          (text (pcase (plist-get run :role)
@@ -568,15 +570,15 @@ consul is, with its role for the word Consul."
                  ('foreman (concat "Foreman " name
                                    (and title (concat ": " title))))
                  ((and (pred rat-kingdom-consul-role-p) role)
-                  (let ((word (symbol-name role)))
-                    (concat (upcase (substring word 0 1)) (substring word 1)
-                            " " name (and title (concat ": " title))))))))
+                  (concat (rat-kingdom-consul-role-title role)
+                          " " name (and title (concat ": " title)))))))
     (unless (or (null text) (string-empty-p text))
       text)))
 
 (defconst rat-kingdom-agent-view--role-names
   '((king . "king") (rat . "worker") (researcher . "researcher")
-    (foreman . "foreman") (consul . "consul"))
+    (foreman . "foreman") (consul . "consul") (naur . "naur")
+    (naur-survey . "naur survey") (naur-explore . "naur explore"))
   "Run role to the word a card shows for it.")
 
 (defun rat-kingdom-agent-view--run-state-text (state status)
@@ -861,7 +863,8 @@ FORMAT is as `rat-kingdom-agent-view-card-header-format' describes."
 (defun rat-kingdom-agent-view--role-key (session)
   "Return the sort key of SESSION under the `role' order.
 The key is (GROUP REPO RANK).  GROUP is 0 for the king, 1 for a
-consul or a run in another conversational role, 2 for a foreman or a
+consul or a run in another conversational role, such as a naur
+session, 2 for a foreman or a
 worker, and 3 for a session that is no rat-kingdom run.  REPO is the
 run's repository, so that the runs of one repository come together.
 RANK puts a foreman before the workers of its repository."

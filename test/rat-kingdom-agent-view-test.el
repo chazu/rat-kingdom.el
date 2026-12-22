@@ -797,6 +797,40 @@ and arguments on CALLS instead of running."
                                   (car prompts)))
           (should (equal calls '((dismiss "C-6d2f")))))))))
 
+(ert-deftest rat-kingdom-agent-view-test-naur-runs ()
+  ;; A naur run is named for its role, ordered with the consuls and
+  ;; dismissed as a consul is.
+  (rat-kingdom-agent-view-test--with-runs (space shell)
+    (dolist (case '((naur "Naur" "naur")
+                    (naur-survey "Naur survey" "naur survey")
+                    (naur-explore "Naur explore" "naur explore")))
+      (pcase-let ((`(,role ,title ,word) case))
+        (rat-kingdom-run-create space :id "C-7a1b" :repo "demo" :role role
+                                :worktree "/tmp/")
+        (rat-kingdom-run-update space "C-7a1b" :topic "Theory"
+                                :state "working")
+        (rat-kingdom-agent-view-test--mark shell "C-7a1b")
+        (let* ((session (rat-kingdom-agent-view-test--session shell))
+               (run (rat-kingdom-agent-view-run session))
+               (name (plist-get run :name)))
+          (should (eq (plist-get run :role) role))
+          (should (equal (rat-kingdom-agent-view--run-title run)
+                         (format "%s %s: Theory" title name)))
+          (should (equal (substring-no-properties
+                          (rat-kingdom-agent-view-part-role session 'working))
+                         word))
+          (should (equal (rat-kingdom-agent-view--role-key session)
+                         '(1 "" 0)))
+          (should (equal (rat-kingdom-agent-view--run-stop-label run)
+                         "Dismiss"))
+          (rat-kingdom-agent-view-test--with-actions (prompts calls)
+            (rat-kingdom-agent-view-test--key shell "k")
+            (should (string-match-p (format "Dismiss the %s %s" role name)
+                                    (car prompts)))
+            (should (equal calls '((dismiss "C-7a1b"))))))
+        (rat-kingdom-space-retract space '(run :identity "C-7a1b")
+                                   :actor "engine")))))
+
 (ert-deftest rat-kingdom-agent-view-test-story-and-board-keys ()
   (rat-kingdom-agent-view-test--with-runs (_space shell)
     (rat-kingdom-agent-view-test--with-actions (_prompts calls)

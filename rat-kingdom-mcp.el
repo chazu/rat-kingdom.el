@@ -61,9 +61,9 @@ lists with `:name', `:type' (a symbol such as `string', `integer',
 the type `array' may have `:items', the schema of its elements: a
 property list like an argument's, without `:name' and `:optional'.
 One of the type `object' may have `:properties', a list like ARGS.
-ROLES lists the roles, as symbols, that are offered the tool; a role
-that inherits the tools of one of them is offered it too
-\(`rat-kingdom-mcp-inherit-tools').
+ROLES lists the roles, as symbols, that are offered the tool.  To offer
+more roles a tool that is already defined, use
+`rat-kingdom-mcp-share-tool'.
 FUNCTION is called with the caller's context and an alist of
 arguments, and returns text.  An array argument arrives as a list and
 an object as an alist."
@@ -100,49 +100,10 @@ ROLE is not offered a tool NAME."
   (mapcar (lambda (tool) (plist-get tool :name))
           (rat-kingdom-mcp--tools-for role)))
 
-(defvar rat-kingdom-mcp--role-parents nil
-  "Alist from a role to the roles whose tools it is offered too.
-Set it with `rat-kingdom-mcp-inherit-tools'.")
-
-(defun rat-kingdom-mcp-inherit-tools (role &rest parents)
-  "Offer ROLE the tools of each role in PARENTS, as well as its own.
-ROLE and PARENTS are symbols.  A tool defined for ROLE wins over a
-parent's tool of the same name, and an earlier parent's tool wins over
-a later one's, so a role is still never offered two tools of one name.
-The tools of PARENTS do not change.  A parent's parents count too.
-Calling this again for ROLE replaces its parents; with no PARENTS, ROLE
-is offered only its own tools."
-  (setf (alist-get role rat-kingdom-mcp--role-parents nil t) parents))
-
-(defun rat-kingdom-mcp--role-chain (role)
-  "Return ROLE and the roles it is offered the tools of, nearest first."
-  (let ((queue (list role)) chain)
-    (while queue
-      (let ((next (pop queue)))
-        (unless (memq next chain)
-          (push next chain)
-          (setq queue (append queue (alist-get next
-                                               rat-kingdom-mcp--role-parents))))))
-    (nreverse chain)))
-
 (defun rat-kingdom-mcp--tools-for (role)
-  "Return the tools offered to ROLE, in definition order.
-They are the tools defined for ROLE and those of the roles it inherits
-from (`rat-kingdom-mcp-inherit-tools'); of two tools of one name, the
-one of the nearer role is offered."
-  (let ((chain (rat-kingdom-mcp--role-chain role))
-        (best (make-hash-table :test #'equal)))
-    (dolist (tool rat-kingdom-mcp--tools)
-      (when-let* ((rank (cl-position-if
-                         (lambda (each) (memq each (plist-get tool :roles)))
-                         chain))
-                  (name (plist-get tool :name)))
-        (when (or (null (gethash name best))
-                  (< rank (cdr (gethash name best))))
-          (puthash name (cons tool rank) best))))
-    (cl-remove-if-not (lambda (tool)
-                        (eq (car (gethash (plist-get tool :name) best)) tool))
-                      rat-kingdom-mcp--tools)))
+  "Return the tools offered to ROLE."
+  (cl-remove-if-not (lambda (tool) (memq role (plist-get tool :roles)))
+                    rat-kingdom-mcp--tools))
 
 ;;;; Conversational roles
 ;;
@@ -156,7 +117,9 @@ A run in one of them lives as a consul does (rat-kingdom-consul.el):
 the user talks with it in its own buffer, on its own worktree and
 branch, until it is dismissed, and its commits then become a story.
 `rat-kingdom-consul-begin' starts one.  A role added here may be
-offered the consul's tools with `rat-kingdom-mcp-inherit-tools'.")
+offered some of the consul's tools with `rat-kingdom-mcp-share-tool',
+as the naur roles are offered read_doc and note_fact
+\(rat-kingdom-naur.el).")
 
 (defun rat-kingdom-consul-role-p (role)
   "Return non-nil if ROLE is a conversational role.
@@ -165,6 +128,15 @@ ROLE is a symbol, or a string as a run record holds it; see
   (and role
        (memq (if (stringp role) (intern role) role) rat-kingdom-consul-roles)
        t))
+
+(defun rat-kingdom-consul-role-title (role)
+  "Return the conversational ROLE as a title starts with it.
+ROLE is a symbol or a string.  The first letter is a capital, and each
+hyphen is a space: Consul, Naur, Naur survey."
+  (let ((words (string-replace "-" " " (format "%s" role))))
+    (if (string-empty-p words)
+        words
+      (concat (upcase (substring words 0 1)) (substring words 1)))))
 
 (defun rat-kingdom-mcp--value-schema (spec)
   "Return the JSON Schema of a value SPEC describes.
