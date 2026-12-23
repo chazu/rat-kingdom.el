@@ -926,5 +926,71 @@ A receipt with `:tag' in its payload is for a tag, else for a branch."
                       (t (format "%s..%s" (substring old 0 12)
 				 (substring new 0 12)))))))))
 
+;;;; A version with no tag
+
+;; After a branch push, publish says when the push changed the version
+;; and no tag of that version exists (doc D-5946, story 6).  The king
+;; may relay the line to the user as a proposal.
+
+(defun rat-kingdom-git--versions (path commit)
+  "Return the different versions that the version files at COMMIT give.
+PATH is the repository.  See `rat-kingdom-git-versions-at'."
+  (delete-dups (mapcar #'cdr (rat-kingdom-git-versions-at path commit))))
+
+(defun rat-kingdom-git--tag-names (path remote)
+  "Return the names of the tags of PATH and of its remote REMOTE.
+The remote's tags are read with `git ls-remote --tags'."
+  (delete-dups
+   (append
+    (split-string (rat-kingdom-git path "tag" "--list") "\n" t)
+    (mapcar (lambda (line)
+              (string-remove-suffix
+               "^{}" (string-remove-prefix
+                      "refs/tags/" (cadr (split-string line "\t")))))
+            (split-string (rat-kingdom-git path "ls-remote" "--tags" remote)
+                          "\n" t)))))
+
+(defun rat-kingdom-git-version-note (space receipt)
+  "Return a line that says a published version has no tag, or nil.
+RECEIPT is the receipt of a branch push to a repository in SPACE.
+The line is \"The version is now 0.3.0 and there is no tag v0.3.0.\".
+It is given only if the version files at the new commit give one
+version, that version is not the one at the old commit, and no tag
+VERSION or vVERSION exists locally or on the remote.  If the branch
+is new on the remote, the line is given if the new commit has a
+version file.  The tag has no v if the repository's version tags have
+no v.  Return nil for a tag receipt, or if Git fails."
+  (let* ((payload (plist-get receipt :payload))
+         (path (plist-get (rat-kingdom-repo-get space
+                                                (plist-get receipt :scope))
+                          :path))
+         (old (plist-get payload :old))
+         (new (plist-get payload :new)))
+    (when (and path new
+               (not (plist-get payload :tag))
+               (not (equal old new)))
+      (condition-case nil
+          (let* ((versions (rat-kingdom-git--versions path new))
+                 (version (and versions (null (cdr versions))
+                               (rat-kingdom-git-version-name (car versions))
+                               (car versions))))
+            (when (and version
+                       (or (null old)
+                           (not (equal (rat-kingdom-git--versions path old)
+                                       (list version)))))
+              (let* ((tags (rat-kingdom-git--tag-names
+                            path (plist-get payload :remote)))
+                     (version-tags (cl-remove-if-not
+                                    #'rat-kingdom-git-version-name tags))
+                     (bare (and version-tags
+                                (cl-notany (lambda (name)
+                                             (string-prefix-p "v" name))
+                                           version-tags))))
+                (unless (or (member version tags)
+                            (member (concat "v" version) tags))
+                  (format "The version is now %s and there is no tag %s."
+                          version (if bare version (concat "v" version)))))))
+        (error nil)))))
+
 (provide 'rat-kingdom-git)
 ;;; rat-kingdom-git.el ends here

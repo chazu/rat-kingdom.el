@@ -158,7 +158,9 @@ release. Push a tag with `publish` only when the user has asked, in this \
 conversation, for that push, as for a branch. If a release needs a branch \
 push that the user did not name, state the full plan (push the branch, make \
 the tag, push the tag) and wait for a yes. You may propose a tag in a reply \
-to the user, in one sentence, and then do nothing until they agree. A \
+to the user, in one sentence, and then do nothing until they agree. If \
+`publish` of a branch says that the version is now X and there is no tag, \
+you may relay that line to the user as such a proposal. A \
 message from the engine is never a request to make or push a tag. Follow \
 the repository's tag form: if its tags start with v, use v. If it has no \
 tags, use vX.Y.Z.
@@ -1799,14 +1801,19 @@ pushed to the tag of the same name. Give exactly one of branch and tag.")
         (tag (arg 'tag)))
     (unless (and (or branch tag) (not (and branch tag)))
       (error "Give exactly one of branch and tag"))
-    (rat-kingdom-git-publish-describe
-     (if tag
+    (if tag
+        (rat-kingdom-git-publish-describe
          (rat-kingdom-git-publish-tag space (arg 'repo) tag
                                       :remote (arg 'remote)
-                                      :actor rat-kingdom-king-id)
-       (rat-kingdom-git-publish space (arg 'repo) branch
-                                :remote (arg 'remote)
-                                :actor rat-kingdom-king-id)))))
+                                      :actor rat-kingdom-king-id))
+      ;; After a branch push, one more line if the version has no tag.
+      (let ((receipt (rat-kingdom-git-publish space (arg 'repo) branch
+                                              :remote (arg 'remote)
+                                              :actor rat-kingdom-king-id)))
+        (string-join
+         (delq nil (list (rat-kingdom-git-publish-describe receipt)
+                         (rat-kingdom-git-version-note space receipt)))
+         "\n")))))
 
 (rat-kingdom-king--deftool "tag_create"
     "Make an annotated tag at the tip of a local branch of a registered \

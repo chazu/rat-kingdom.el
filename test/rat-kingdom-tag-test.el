@@ -467,6 +467,95 @@ says 0\\.6\\.0 and package\\.json at [0-9a-f]+ says 0\\.7\\.0\\'"
              (rat-kingdom-king-test--ok "publish" '(repo . "demo")
                                         '(tag . "v0.1.0"))))))
 
+;;;; A version with no tag (story 6)
+
+(defun rat-kingdom-tag-test--demo-el (path version)
+  "Commit demo.el with the header ;; Version: VERSION at PATH."
+  (rat-kingdom-story-test--commit
+   path "demo.el" (format ";;; demo.el --- Demo\n\n;; Version: %s\n" version)
+   (format "Version %s" version)))
+
+(defun rat-kingdom-tag-test--note (space)
+  "Publish main of demo in SPACE and return the version note, or nil."
+  (rat-kingdom-git-version-note space (rat-kingdom-git-publish space "demo"
+                                                               "main")))
+
+(ert-deftest rat-kingdom-tag-test-note-version-changed ()
+  ;; A publish that bumps the version, with no tag: the king gets the line.
+  (rat-kingdom-push-guard-test-with-remote (space path _remote)
+    (rat-kingdom-king-test--start space)
+    (rat-kingdom-tag-test--demo-el path "0.1.0")
+    (rat-kingdom-git path "tag" "-a" "-m" "x" "v0.1.0" "main")
+    (should-not (rat-kingdom-tag-test--note space))
+    (rat-kingdom-tag-test--demo-el path "0.2.0")
+    (let ((answer (rat-kingdom-king-test--ok "publish" '(repo . "demo")
+                                             '(branch . "main"))))
+      (should (string-match-p
+               "\\`Pushed main of demo to origin ([^)]*): [0-9a-f]\\{12\\}\\.\\.\
+[0-9a-f]\\{12\\}\\.\nThe version is now 0\\.2\\.0 and there is no tag \
+v0\\.2\\.0\\.\\'"
+               answer)))))
+
+(ert-deftest rat-kingdom-tag-test-note-tag-exists ()
+  ;; The same with the tag v0.2.0 present: no line.
+  (rat-kingdom-push-guard-test-with-remote (space path remote)
+    (rat-kingdom-tag-test--demo-el path "0.1.0")
+    (rat-kingdom-git-publish space "demo" "main")
+    (rat-kingdom-tag-test--demo-el path "0.2.0")
+    (rat-kingdom-git path "tag" "-a" "-m" "x" "v0.2.0" "main")
+    (should-not (rat-kingdom-tag-test--note space))
+    ;; A tag on the remote only, bare or with v, counts too.  It is at
+    ;; the remote's main: only its name matters.
+    (rat-kingdom-git path "tag" "-d" "v0.2.0")
+    (dolist (tag '("0.3.0" "v0.4.0"))
+      (rat-kingdom-tag-test--demo-el path (string-remove-prefix "v" tag))
+      (rat-kingdom-git remote "update-ref" (concat "refs/tags/" tag)
+                       (rat-kingdom-git-rev remote "main"))
+      (should-not (rat-kingdom-tag-test--note space))
+      (rat-kingdom-git remote "update-ref" "-d" (concat "refs/tags/" tag)))))
+
+(ert-deftest rat-kingdom-tag-test-note-no-change ()
+  ;; A publish with no version change: no line.
+  (rat-kingdom-push-guard-test-with-remote (space path _remote)
+    (rat-kingdom-tag-test--demo-el path "0.1.0")
+    (rat-kingdom-git-publish space "demo" "main")
+    (rat-kingdom-story-test--commit path "a" "a\n" "Other")
+    (should-not (rat-kingdom-tag-test--note space))
+    ;; A publish that changes nothing: no line.
+    (should-not (rat-kingdom-tag-test--note space))))
+
+(ert-deftest rat-kingdom-tag-test-note-no-version-file ()
+  ;; A repository with no version file: no line, new branch or not.
+  (rat-kingdom-push-guard-test-with-remote (space path _remote)
+    (should-not (rat-kingdom-tag-test--note space))
+    (rat-kingdom-story-test--commit path "a" "a\n" "Other")
+    (should-not (rat-kingdom-tag-test--note space))))
+
+(ert-deftest rat-kingdom-tag-test-note-new-branch ()
+  ;; A new branch on the remote: the line only if a version file exists
+  ;; and it has no tag.
+  (rat-kingdom-push-guard-test-with-remote (space path _remote)
+    (rat-kingdom-tag-test--demo-el path "0.1.0")
+    (let ((receipt (rat-kingdom-git-publish space "demo" "main")))
+      (should-not (plist-get (plist-get receipt :payload) :old))
+      (should (equal (rat-kingdom-git-version-note space receipt)
+                     "The version is now 0.1.0 and there is no tag v0.1.0.")))
+    (rat-kingdom-git path "tag" "-a" "-m" "x" "v0.1.0" "main")
+    (rat-kingdom-git path "branch" "other" "main")
+    (should-not (rat-kingdom-git-version-note
+                 space (rat-kingdom-git-publish space "demo" "other")))))
+
+(ert-deftest rat-kingdom-tag-test-note-tag-form ()
+  ;; The repository's version tags have no v: the line has none either.
+  (rat-kingdom-push-guard-test-with-remote (space path _remote)
+    (rat-kingdom-tag-test--demo-el path "0.1.0")
+    (rat-kingdom-git path "tag" "-a" "-m" "x" "0.1.0" "main")
+    (rat-kingdom-git path "tag" "before-refactor" "main")
+    (rat-kingdom-git-publish space "demo" "main")
+    (rat-kingdom-tag-test--demo-el path "0.2.0")
+    (should (equal (rat-kingdom-tag-test--note space)
+                   "The version is now 0.2.0 and there is no tag 0.2.0."))))
+
 ;;;; tag_create
 
 (defun rat-kingdom-tag-test--local-tag (path tag)

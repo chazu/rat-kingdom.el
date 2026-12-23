@@ -1966,13 +1966,31 @@ the user asks for that push.` If the branch is not there, the answer
 ends `main is not on origin at this commit yet. Publish main first,
 then the tag.`
 
+**Built:** the version line after a branch publish (doc D-5946, story
+6). After the king's `publish` pushes a branch, it calls
+`rat-kingdom-git-version-note` with the receipt. The function reads the
+versions at the new commit with `rat-kingdom-git-versions-at`. It gives a
+line only if the files give one version, that version is a version name,
+and the old remote commit gives another version (or no version). If the
+branch is new on the remote (`:old` is nil), a version file at the new
+commit is enough. It lists the local tags with `git tag --list` and the
+remote's tags with `git ls-remote --tags`. If a tag `VERSION` or
+`vVERSION` exists in either, it gives no line. Else the answer of
+`publish` adds one line, for example `The version is now 0.3.0 and there
+is no tag v0.3.0.` The tag in the line has no `v` if the repository has
+version tags and none of them starts with `v`. If Git fails, it gives no
+line. There is no configuration. `:git :tag-format` is to be added only
+if a repository needs another tag form. `M-x rat-kingdom-publish` does
+not show the line.
+
 The king's instructions have a tag rule next to the push rule. The king
 makes a tag only with `tag_create`, and only when the user asks in the
 conversation for that tag or for a release. It pushes a tag only when
 the user asks for that push. If a release needs a branch push that the
 user did not name, it states the full plan and waits for a yes. It may
-propose a tag in a reply to the user, in one sentence. An engine message
-is never a request to make or push a tag. It follows the repository's
+propose a tag in a reply to the user, in one sentence, and does nothing
+until the user agrees. It may relay the version line of `publish` as such
+a proposal. An engine message is never a request to make or push a tag. It follows the repository's
 tag form, or `vX.Y.Z` if the repository has no tags.
 
 ## 12. Guards
