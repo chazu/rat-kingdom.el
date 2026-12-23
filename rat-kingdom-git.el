@@ -387,7 +387,8 @@ Return nil if REMOTE has no such branch."
   "Push BRANCH of the repository NAME in SPACE to REMOTE, and return a receipt.
 BRANCH is a local branch.  REMOTE is one of the repository's remotes,
 by default \"origin\".  The commit BRANCH is at is pushed to the
-branch of the same name on REMOTE.  The push is never forced: if Git
+branch of the same name on REMOTE.  No tag is pushed with it, even
+if the user's push.followTags is true.  The push is never forced: if Git
 refuses it, for example because it is not a fast-forward, Git's error
 is signalled as `rat-kingdom-git-error'.
 
@@ -415,9 +416,11 @@ if the branch is new there), `:new', `:actor' (ACTOR, by default
                  (error "%s has no branch %s" name branch)))
           (old (rat-kingdom-git--remote-commit path remote branch)))
       ;; The commit, not the branch, so that exactly what was looked at
-      ;; is pushed.  No `+', no --force.
+      ;; is pushed.  No `+', no --force.  --no-follow-tags, so that the
+      ;; user's push.followTags does not also push tags nobody named.
       (pcase-let ((`(,exit ,output ,errors)
-                   (rat-kingdom-git--run path (list "push" remote
+                   (rat-kingdom-git--run path (list "push" "--no-follow-tags"
+                                                    remote
                                                     (concat new ":" ref)))))
         (unless (eql exit 0)
           (signal 'rat-kingdom-git-error

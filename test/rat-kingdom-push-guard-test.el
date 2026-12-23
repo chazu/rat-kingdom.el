@@ -174,6 +174,22 @@ guard off" answer)))
     (should (equal (rat-kingdom-config-push-guard-apply-all space)
                    '(("demo" :guarded ("rats/S-old") :unguarded nil))))))
 
+(ert-deftest rat-kingdom-push-guard-test-no-follow-tags ()
+  ;; A branch publish pushes no tag, even with push.followTags set.
+  (rat-kingdom-push-guard-test-with-remote (space path remote)
+    (rat-kingdom-git path "config" "--local" "push.followTags" "true")
+    (rat-kingdom-git path "tag" "-a" "-m" "demo 0.1.0" "v0.1.0" "main")
+    (should-not (rat-kingdom-push-test--remote-commit remote "main"))
+    (rat-kingdom-git-publish space "demo" "main")
+    (should (equal (rat-kingdom-push-test--remote-commit remote "main")
+                   (rat-kingdom-git-rev path "main")))
+    (should-not (rat-kingdom-git-ok-p remote "rev-parse" "--verify" "--quiet"
+                                      "refs/tags/v0.1.0"))
+    ;; The same push without the flag would have pushed the tag.
+    (should (rat-kingdom-git-ok-p path "push" "origin" "main:refs/heads/other"))
+    (should (rat-kingdom-git-ok-p remote "rev-parse" "--verify" "--quiet"
+                                  "refs/tags/v0.1.0"))))
+
 (ert-deftest rat-kingdom-push-guard-test-sync ()
   (rat-kingdom-push-guard-test-with-remote (space path _remote)
     (rat-kingdom-git-push-unguard path "rk/integration")
