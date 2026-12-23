@@ -310,17 +310,54 @@ sentences.")
 out. Say so if you ran none."))
  :function #'rat-kingdom-doc--finish)
 
+;;;; Telling the user
+
+(defcustom rat-kingdom-doc-notify-user t
+  "If non-nil, tell the user in the echo area when docs change state.
+Emacs shows one message when a research story's drafts wait for review,
+and one when docs are approved.  The message gives the ids and titles
+of the docs.  If nil, Emacs shows no such message.  The king's news
+does not change."
+  :type 'boolean
+  :group 'rat-kingdom)
+
+(defun rat-kingdom-doc-notice (docs state)
+  "Return the user's notice that DOCS, doc tuples, are now in STATE.
+STATE is a phrase, such as `ready for review' or `approved'.
+Return nil if DOCS is empty."
+  (when docs
+    (format "rat-kingdom: %s %s %s %s: %s. M-x rat-kingdom-doc-open"
+            (if (cdr docs) "docs" "doc")
+            (mapconcat (lambda (doc) (plist-get doc :identity)) docs ", ")
+            (if (cdr docs) "are" "is")
+            state
+            (mapconcat (lambda (doc) (rat-kingdom-doc--field doc :title))
+                       docs "; "))))
+
+(defun rat-kingdom-doc--notify (docs state)
+  "Tell the user in the echo area that DOCS are now in STATE.
+DOCS are doc tuples.  Show one message for all of them, and none if
+DOCS is empty or `rat-kingdom-doc-notify-user' is nil.  Return the
+message, or nil."
+  (when-let* ((text (and rat-kingdom-doc-notify-user
+                         (rat-kingdom-doc-notice docs state))))
+    (message "%s" text)))
+
 ;;;; Review
 
 (defun rat-kingdom-doc--approve (space story verdict)
   "Approve the drafts of the token STORY in SPACE if VERDICT is a pass.
 For `rat-kingdom-story-verdict-functions'.  On a fix the drafts stay
-drafts, for the next worker to revise."
+drafts, for the next worker to revise.  The user is told of the
+approved docs in one message (`rat-kingdom-doc-notify-user')."
   (when (equal (plist-get verdict :value) "pass")
-    (dolist (doc (rat-kingdom-doc-list space :repo (plist-get story :scope)
-                                       :status "draft"
-                                       :story (plist-get story :identity)))
-      (rat-kingdom-doc--approve-doc space doc "engine"))))
+    (rat-kingdom-doc--notify
+     (nreverse
+      (mapcar (lambda (doc) (rat-kingdom-doc--approve-doc space doc "engine"))
+              (rat-kingdom-doc-list space :repo (plist-get story :scope)
+                                    :status "draft"
+                                    :story (plist-get story :identity))))
+     "approved")))
 
 (defun rat-kingdom-doc--approve-doc (space doc actor)
   "Write the doc tuple DOC back to SPACE as approved, recorded by ACTOR.
@@ -332,13 +369,16 @@ tuple."
   "Approve the draft doc ID of SPACE, as a pass on its story would.
 ACTOR is recorded as who approved it, by default \"user\".  Every
 later worker in its repository is told of it.  Return the new tuple.
-Signal an error if ID is not a live draft."
+Signal an error if ID is not a live draft.  The user is told in the
+echo area (`rat-kingdom-doc-notify-user')."
   (let ((doc (or (rat-kingdom-doc-get space id)
                  (error "There is no live doc %s" id))))
     (unless (equal (rat-kingdom-doc--field doc :status) "draft")
       (error "Doc %s is %s, not a draft" id
              (rat-kingdom-doc--field doc :status)))
-    (rat-kingdom-doc--approve-doc space doc (or actor "user"))))
+    (let ((approved (rat-kingdom-doc--approve-doc space doc (or actor "user"))))
+      (rat-kingdom-doc--notify (list approved) "approved")
+      approved)))
 
 (add-hook 'rat-kingdom-story-verdict-functions #'rat-kingdom-doc--approve)
 
@@ -468,10 +508,20 @@ otherwise ignored."
           (rat-kingdom-git path "branch" "-D" branch))))))
 
 (defun rat-kingdom-doc--story-event (space event story)
-  "Clean up after the token STORY in SPACE if EVENT ends it with nothing merged.
-For `rat-kingdom-story-event-functions'."
-  (when (and (eq event 'done) (rat-kingdom-doc--unmerged-done-p space story))
-    (rat-kingdom-doc--clean-up space story)))
+  "Act on EVENT, which happened to the token STORY in SPACE.
+For `rat-kingdom-story-event-functions'.  If EVENT ends STORY with
+nothing merged, clean up after it.  If STORY waits for review and has
+drafts, tell the user in one message (`rat-kingdom-doc-notify-user')."
+  (pcase event
+    ('done
+     (when (rat-kingdom-doc--unmerged-done-p space story)
+       (rat-kingdom-doc--clean-up space story)))
+    ('review
+     (rat-kingdom-doc--notify
+      (seq-filter (lambda (doc)
+                    (equal (rat-kingdom-doc--field doc :status) "draft"))
+                  (rat-kingdom-doc--story-docs space story))
+      "ready for review"))))
 
 ;; Before the king's news, which says what was kept.
 (add-hook 'rat-kingdom-story-event-functions #'rat-kingdom-doc--story-event -50)

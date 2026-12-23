@@ -1047,7 +1047,7 @@ the doc. The list and the doc buffers do not need a2ui.
 
 | Key   | Does in the list                                      |
 |-------|-------------------------------------------------------|
-| `RET` | open the doc at point (a click on its title does too) |
+| `RET` | open the doc at point (a click on its id or title does too) |
 | `r`   | show only one repository's docs (empty for all)       |
 | `a`   | approve the draft at point, after asking              |
 | `k`   | forget the doc at point, after asking (`d` too)       |
@@ -1071,6 +1071,21 @@ place of the buffer in the main window, as `issue_show` does, and change
 nothing. If the king's window is a side window or a dedicated one, it
 keeps its window. With `quiet` true, `doc_show` reads the doc for the
 king only and shows you nothing.
+
+A doc id such as `D-5946` is a button in the king's shell, in the shells
+of consuls and in the doc viewer, if it names a live doc. Click it, or
+press `RET` on it, to open the doc. Its help-echo shows the doc's title.
+Text that the agent writes later gets buttons too. The minor mode
+`rat-kingdom-doc-links-mode` makes the buttons. Turn it on in another
+buffer with `M-x rat-kingdom-doc-links-mode`.
+
+Emacs also tells you in the echo area when docs are ready for you. When
+a research story's drafts wait for review, you see one message, such as
+`rat-kingdom: doc D-5946 is ready for review: Publishing version tags.
+M-x rat-kingdom-doc-open`. When a pass verdict, or you with `a`, approves
+docs, you see one message that they are approved. To turn these messages
+off, set `rat-kingdom-doc-notify-user` to nil. The king's news does not
+change.
 
 ### Workflows
 

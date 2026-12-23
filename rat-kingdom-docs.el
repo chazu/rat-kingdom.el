@@ -42,6 +42,14 @@
 ;;
 ;; Both buffers read the space again after each change this Emacs makes
 ;; to its docs.
+;;
+;; `rat-kingdom-doc-links-mode' makes each doc id in a buffer, such as
+;; D-5946, a button that opens the doc, if the id names a live doc.  Its
+;; help-echo shows the doc's title.  The mode finds the ids with
+;; jit-lock and makes overlays, so it does not change the text or its
+;; properties, and text inserted later gets buttons too.  rat-kingdom
+;; turns it on in the king's shell, in the shells of consuls and in the
+;; doc viewer.  In the list, the id and the title are buttons.
 
 ;;; Code:
 
@@ -128,13 +136,19 @@ inspector and the epic ledger choose their window the same way.")
                       ("approved" 'success)
                       (_ 'default))))
 
-(defun rat-kingdom-docs--title-cell (doc)
-  "Return the title of the doc tuple DOC as a button that opens it."
-  (list (or (rat-kingdom-doc--field doc :title) "")
+(defun rat-kingdom-docs--button-cell (doc label)
+  "Return LABEL as a list cell: a button that opens the doc tuple DOC."
+  (list label
         'action #'rat-kingdom-docs--open-button
         'rat-kingdom-doc (plist-get doc :identity)
-        'help-echo "Open this doc"
+        'help-echo (format "Open doc %s: %s" (plist-get doc :identity)
+                           (or (rat-kingdom-doc--field doc :title) ""))
         'follow-link t))
+
+(defun rat-kingdom-docs--title-cell (doc)
+  "Return the title of the doc tuple DOC as a button that opens it."
+  (rat-kingdom-docs--button-cell doc (or (rat-kingdom-doc--field doc :title)
+                                         "")))
 
 (defun rat-kingdom-docs--open-button (button)
   "Open the doc that BUTTON names."
@@ -144,7 +158,7 @@ inspector and the epic ledger choose their window the same way.")
 (defun rat-kingdom-docs--row (doc)
   "Return the list's row for the doc tuple DOC."
   (list (plist-get doc :identity)
-        (vector (plist-get doc :identity)
+        (vector (rat-kingdom-docs--button-cell doc (plist-get doc :identity))
                 (or (plist-get doc :scope) "")
                 (rat-kingdom-docs--status-cell
                  (rat-kingdom-doc--field doc :status))
@@ -236,7 +250,9 @@ worker in its repository is told of it."
                                (rat-kingdom-doc--field doc :title)))
       (rat-kingdom-doc-approve rat-kingdom-docs--space id "user")
       (revert-buffer)
-      (message "Approved doc %s" id))))
+      ;; If the user notice is on, `rat-kingdom-doc-approve' said it.
+      (unless rat-kingdom-doc-notify-user
+        (message "Approved doc %s" id)))))
 
 (defun rat-kingdom-docs-forget ()
   "Forget the doc at point, after asking.
@@ -449,6 +465,7 @@ Signal a user error if ID is not a live doc."
           (erase-buffer))
         (rat-kingdom-docs--text-mode)
         (rat-kingdom-doc-view-mode 1)
+        (rat-kingdom-doc-links-mode 1)
         (add-hook 'rat-kingdom-space-change-functions
                   #'rat-kingdom-docs--on-change))
       (setq rat-kingdom-docs--space space
@@ -468,6 +485,119 @@ live doc.  Return the buffer."
                   (rat-kingdom-doc-open id space))))
     (display-buffer buffer rat-kingdom-docs-display-action)
     buffer))
+
+;;;; Doc ids as buttons
+
+(defconst rat-kingdom-doc-links-regexp "\\_<D-[0-9a-f]\\{4\\}\\_>"
+  "The regexp that matches a doc's id, as `rat-kingdom-doc--new-id' makes it.
+That is D- and four lowercase hex digits, as a whole symbol.")
+
+(defvar-local rat-kingdom-doc-links-space nil
+  "The space whose docs this buffer's doc ids name.
+If nil, it is the space of the doc buffer, or else the space rat-kingdom
+works in (`rat-kingdom-space-default'), if that space is open.")
+
+(define-button-type 'rat-kingdom-doc-link
+  'action #'rat-kingdom-doc-links--open
+  'follow-link t)
+
+(defun rat-kingdom-doc-links--space ()
+  "Return the space whose docs this buffer's doc ids name, or nil.
+The space rat-kingdom works in counts only if it is open: the mode does
+not open it."
+  (or rat-kingdom-doc-links-space
+      rat-kingdom-docs--space
+      (and rat-kingdom-space--default
+           (rat-kingdom-space-db rat-kingdom-space--default)
+           rat-kingdom-space--default)))
+
+(defun rat-kingdom-doc-links--open (button)
+  "Open the doc that BUTTON names, with `rat-kingdom-doc-open'."
+  (rat-kingdom-doc-open (button-get button 'rat-kingdom-doc)
+                        (button-get button 'rat-kingdom-doc-space)))
+
+(defun rat-kingdom-doc-links--remove (start end)
+  "Remove the doc id buttons between START and END."
+  (dolist (overlay (overlays-in start end))
+    (when (overlay-get overlay 'rat-kingdom-doc-link)
+      (delete-overlay overlay))))
+
+(defun rat-kingdom-doc-links--doc (space id)
+  "Return the live doc ID of SPACE, or nil.
+Return nil also if SPACE is nil or reading it fails."
+  (and space
+       (condition-case nil
+           (rat-kingdom-doc-get space id)
+         (error nil))))
+
+(defun rat-kingdom-doc-links--fontify (start end)
+  "Make each doc id between START and END that names a live doc a button.
+For `jit-lock-register'.  The buttons are overlays, so the text and its
+properties do not change.  The region grows to whole lines first."
+  (save-excursion
+    (save-match-data
+      (let* ((start (progn (goto-char start) (line-beginning-position)))
+             (end (progn (goto-char (min end (point-max)))
+                         (line-end-position)))
+             (case-fold-search nil)
+             (space nil))
+        (rat-kingdom-doc-links--remove start end)
+        (goto-char start)
+        (while (re-search-forward rat-kingdom-doc-links-regexp end t)
+          (let* ((id (match-string-no-properties 0))
+                 (space (or space (rat-kingdom-doc-links--space)))
+                 (doc (rat-kingdom-doc-links--doc space id)))
+            (when doc
+              (make-button (match-beginning 0) (match-end 0)
+                           :type 'rat-kingdom-doc-link
+                           'rat-kingdom-doc-link t
+                           'evaporate t
+                           'rat-kingdom-doc id
+                           'rat-kingdom-doc-space space
+                           'help-echo
+                           (format "Doc %s: %s. Click or RET to open it"
+                                   id (rat-kingdom-doc--field doc :title))))))
+        `(jit-lock-bounds ,start . ,end)))))
+
+;;;###autoload
+(define-minor-mode rat-kingdom-doc-links-mode
+  "Make each doc id in this buffer that names a live doc a button.
+A doc id is D- and four hex digits, as D-5946.  The button opens the
+doc with `rat-kingdom-doc-open', and its help-echo shows the doc's
+title.  Text that is inserted later gets buttons too.  The buttons are
+overlays, so the text and its properties do not change, and read-only
+text stays read-only.  rat-kingdom turns the mode on in the king's
+shell, in the shells of consuls and in the doc viewer."
+  :lighter nil
+  (jit-lock-unregister #'rat-kingdom-doc-links--fontify)
+  (save-restriction
+    (widen)
+    (rat-kingdom-doc-links--remove (point-min) (point-max)))
+  (when rat-kingdom-doc-links-mode
+    (jit-lock-register #'rat-kingdom-doc-links--fontify)
+    (add-hook 'rat-kingdom-space-change-functions
+              #'rat-kingdom-doc-links--on-change)))
+
+(defun rat-kingdom-doc-links--buffers ()
+  "Return the live buffers with `rat-kingdom-doc-links-mode' on."
+  (cl-remove-if-not (lambda (buffer)
+                      (buffer-local-value 'rat-kingdom-doc-links-mode buffer))
+                    (buffer-list)))
+
+(defun rat-kingdom-doc-links--on-change (_space _op subject)
+  "Look for doc ids again in each buffer with the link mode on.
+For `rat-kingdom-space-change-functions'.  Only a change to a doc
+counts: SUBJECT must be a doc tuple.  Then a new doc's id becomes a
+button, and a forgotten doc's id is a button no more.  Emacs looks
+again only at the text it shows, when it next shows it."
+  (let ((buffers (rat-kingdom-doc-links--buffers)))
+    (if (null buffers)
+        (remove-hook 'rat-kingdom-space-change-functions
+                     #'rat-kingdom-doc-links--on-change)
+      (when (eq (plist-get subject :category) 'doc)
+        (dolist (buffer buffers)
+          (with-current-buffer buffer
+            (jit-lock-refontify)))))))
 
 ;;;; Reading again after a change
 
