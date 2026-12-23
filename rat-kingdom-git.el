@@ -682,6 +682,19 @@ go.mod at %s does not end in /v%d"
               :text (rat-kingdom-git--version-text (and files version)
                                                    files))))))
 
+(defun rat-kingdom-git--tag-ref (path tag)
+  "Return the ref refs/tags/TAG, checked in the repository at PATH.
+Signal an error (refusal R3) if TAG is not a tag name: it fails
+`git check-ref-format', starts with - or +, or has a colon."
+  (let ((ref (concat "refs/tags/" (if (stringp tag) tag ""))))
+    (unless (and (stringp tag)
+                 (not (string-empty-p tag))
+                 (not (memq (aref tag 0) '(?- ?+)))
+                 (not (string-search ":" tag))
+                 (rat-kingdom-git-ok-p path "check-ref-format" ref))
+      (error "Not a tag name: %S" tag))
+    ref))
+
 (cl-defun rat-kingdom-git-publish-tag (space name tag &key remote actor)
   "Push the tag TAG of the repository NAME in SPACE to REMOTE.
 Return a receipt.  TAG is a local tag.  REMOTE is one of the
@@ -717,13 +730,7 @@ version, if TAG is not a version name, or if nothing was pushed."
          (path (plist-get repo :path))
          (remote (or remote "origin"))
          (actor (or actor "user"))
-         (ref (concat "refs/tags/" (if (stringp tag) tag ""))))
-    (unless (and (stringp tag)
-                 (not (string-empty-p tag))
-                 (not (memq (aref tag 0) '(?- ?+)))
-                 (not (string-search ":" tag))
-                 (rat-kingdom-git-ok-p path "check-ref-format" ref))
-      (error "Not a tag name: %S" tag))
+         (ref (rat-kingdom-git--tag-ref path tag)))
     (unless (member remote (split-string (rat-kingdom-git path "remote") "\n" t))
       (error "%s has no remote called %s" name remote))
     (unless (rat-kingdom-git-ok-p path "rev-parse" "--verify" "--quiet" ref)
@@ -783,6 +790,103 @@ was forced:\n%s"
                       :version (plist-get check :version)
                       :version-files (plist-get check :files))
        :actor actor))))
+
+;;;; Making a tag
+
+(cl-defun rat-kingdom-git-tag-create (space name tag branch &key message remote)
+  "Make the annotated tag TAG at the tip of BRANCH of the repository NAME.
+NAME is a repository in SPACE.  Return a text that says what was done.
+The tag is local only: nothing is pushed and no tuple is written.
+MESSAGE is the tag's message.  If it is nil or empty, the message is
+\"NAME VERSION\" for a version name (see `rat-kingdom-git-version-name')
+and \"NAME TAG\" for another name.  REMOTE, by default \"origin\", is
+the remote that the tag is checked against.
+
+Git runs `git tag -a -m MESSAGE TAG COMMIT'.  It is not asked to sign.
+If the user's tag.gpgSign is true, Git signs, as for the user's own tags.
+
+The tag is refused, and nothing is changed, if TAG is not a tag name,
+if NAME or REMOTE is unknown, if BRANCH is not a local branch, if the
+tag exists here at another commit, if REMOTE has the tag, or if a
+version file at the commit gives another version than TAG (see
+`rat-kingdom-git-version-check').  rat-kingdom never moves a tag.
+If the tag exists here at the commit, nothing is changed and the text
+says so.  If REMOTE cannot be reached, the tag is made, and the text
+says that `publish' checks the remote again."
+  (let* ((repo (or (rat-kingdom-repo-get space name)
+                   (error "There is no repository called %s" name)))
+         (path (plist-get repo :path))
+         (remote (or remote "origin"))
+         (ref (rat-kingdom-git--tag-ref path tag)))
+    (unless (member remote (split-string (rat-kingdom-git path "remote") "\n" t))
+      (error "%s has no remote called %s" name remote))
+    (unless (and (stringp branch)
+                 (not (string-empty-p branch))
+                 (rat-kingdom-git-ok-p path "check-ref-format"
+                                       (concat "refs/heads/" branch))
+                 (rat-kingdom-git-ok-p path "rev-parse" "--verify" "--quiet"
+                                       (concat "refs/heads/" branch)))
+      (error "%s has no branch %s" name branch))
+    (let* ((commit (rat-kingdom-git-rev path (concat "refs/heads/" branch)))
+           (short (substring commit 0 12)))
+      ;; R5, or the tag is here already at this commit.
+      (when (rat-kingdom-git-ok-p path "rev-parse" "--verify" "--quiet" ref)
+        (let ((at (if (rat-kingdom-git-ok-p path "rev-parse" "--verify" "--quiet"
+                                            (concat ref "^{commit}"))
+                      (rat-kingdom-git-rev path ref)
+                    (rat-kingdom-git path "rev-parse" ref))))
+          (if (equal at commit)
+              (cl-return-from rat-kingdom-git-tag-create
+                (format "Tag %s of %s exists already at %s, the tip of %s. \
+Nothing changed."
+                        tag name short branch))
+            (error "%s has tag %s at %s already.  rk never moves a tag"
+                   name tag (substring at 0 12)))))
+      ;; R6.  If the remote cannot be reached, go on: publish checks again.
+      (let* ((reached t)
+             (old (condition-case nil
+                      (rat-kingdom-git--remote-tag path remote tag)
+                    (rat-kingdom-git-error (setq reached nil))))
+             (on-remote (and reached
+                             (equal (ignore-errors
+                                      (rat-kingdom-git--remote-commit
+                                       path remote branch))
+                                    commit)))
+             (version (rat-kingdom-git-version-name tag)))
+        (when old
+          (error "%s has tag %s at %s, not %s.  rk never moves or deletes a \
+tag%s"
+                 remote tag (substring (car old) 0 12) short
+                 (if (equal (cdr old) commit)
+                     (format ".  It peels to commit %s, so the release is \
+already on %s" short remote)
+                   "")))
+        ;; R8: a version file at the commit disagrees.
+        (let ((check (rat-kingdom-git-version-check path commit tag name))
+              (message (if (and (stringp message)
+                                (not (string-empty-p (string-trim message))))
+                           message
+                         (format "%s %s" name (or version tag)))))
+          (rat-kingdom-git path "tag" "-a" "-m" message tag commit)
+          (string-join
+           (delq nil
+                 (list
+                  (format "Made tag %s in %s: annotated, at %s, the tip of %s."
+                          tag name short branch)
+                  (plist-get check :text)
+                  "It is local only."
+                  (cond ((not reached)
+                         (format "%s could not be reached, so the tag was not \
+checked against it. publish checks %s again before it pushes the tag."
+                                 remote remote))
+                        (on-remote
+                         (format "%s is on %s, so the tag can be published \
+with publish tag=%s when the user asks for that push."
+                                 branch remote tag))
+                        (t (format "%s is not on %s at this commit yet. \
+Publish %s first, then the tag."
+                                   branch remote branch)))))
+           " "))))))
 
 (defun rat-kingdom-git--describe-tag (receipt)
   "Return a line saying what the tag receipt RECEIPT records."

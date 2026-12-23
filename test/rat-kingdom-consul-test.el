@@ -101,7 +101,7 @@ demo" name)
                            #'string<)
                      '("note_fact" "read_doc" "write_doc")))
       (dolist (refused '("finish" "block" "story_start" "epic_start" "tell"
-                         "status" "publish"))
+                         "status" "publish" "tag_create"))
         (let ((answer (rat-kingdom-consul-test--call consul refused)))
           (should (cdr answer))
           (should (string-search "unknown tool" (car answer))))))))

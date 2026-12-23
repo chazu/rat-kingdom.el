@@ -1371,7 +1371,7 @@ go, and it lets a role be denied built-in tools as well.
 
 | Role | Lifetime | Tools |
 |---|---|---|
-| king | long-lived, global, no worktree | built: `status` (with the tracker tasks available, each with its epic and agent), `repo_add`, `repo_sync`, `workflow_list`, `story_start` (optionally from a `task`, with an `agent` and a `model`; a task's `rk-agent:` and `rk-workflow:` labels are the defaults), `story_show`, `story_diff`, `story_move`, `story_cancel`, `verdict`, `publish`, `query`, `fact_forget`, `task_create`, `epic_create`, `epic_propose` (the epic plan surface, 14.1), `epic_start` (optionally with a `feature_branch`, and a `foreman`), `epic_pause`, `epic_resume`, `epic_cancel`, `epic_retry`, `epic_show`, `epic_diff`, `epic_verdict` (section 10), `tell`, `foreman_start`, `foreman_stop`, `consul_start`, `naur_start`, `consul_dismiss` (any conversational run), `config_show` and `config_set` (7.3), `doc_list`, `doc_show`, `docs_show` and `doc_forget` (7.1), `story_signal` (7.1), `issue_show` (the issue inspector, 14.1), `ledger_show` (the epic ledger, 14.1), `compact_self` (below); `story_start` also takes a rarely needed `target`; built (step 8): `mixins` and `git` on `repo_add` |
+| king | long-lived, global, no worktree | built: `status` (with the tracker tasks available, each with its epic and agent), `repo_add`, `repo_sync`, `workflow_list`, `story_start` (optionally from a `task`, with an `agent` and a `model`; a task's `rk-agent:` and `rk-workflow:` labels are the defaults), `story_show`, `story_diff`, `story_move`, `story_cancel`, `verdict`, `publish`, `tag_create` (a local annotated tag, 11), `query`, `fact_forget`, `task_create`, `epic_create`, `epic_propose` (the epic plan surface, 14.1), `epic_start` (optionally with a `feature_branch`, and a `foreman`), `epic_pause`, `epic_resume`, `epic_cancel`, `epic_retry`, `epic_show`, `epic_diff`, `epic_verdict` (section 10), `tell`, `foreman_start`, `foreman_stop`, `consul_start`, `naur_start`, `consul_dismiss` (any conversational run), `config_show` and `config_set` (7.3), `doc_list`, `doc_show`, `docs_show` and `doc_forget` (7.1), `story_signal` (7.1), `issue_show` (the issue inspector, 14.1), `ledger_show` (the epic ledger, 14.1), `compact_self` (below); `story_start` also takes a rarely needed `target`; built (step 8): `mixins` and `git` on `repo_add` |
 | rat (worker) | one task | built: `finish`, `block`, `note_fact`, `inbox`, `read_doc` |
 | researcher | one task | built: `write_doc`, `read_doc`, `note_fact`, `inbox`, `block`, `finish` |
 | consul | one repository, until the user dismisses it | built: `write_doc` (its docs are approved at once), `read_doc`, `note_fact` |
@@ -1429,7 +1429,7 @@ refuses dependencies outside it (`rat-kingdom-epic-task-create-answer`);
 `epic_retry` is always its own epic's
 (`rat-kingdom-epic-retry-answer`); `report` writes a message to the king,
 "[rat-kingdom] Report from the foreman of epic E: …". `query` is the
-king's, offered to both roles. The foreman has no `publish`, `repo_add`,
+king's, offered to both roles. The foreman has no `publish`, `tag_create`, `repo_add`,
 `repo_sync`, `epic_create`, `epic_start`, `epic_cancel`, `epic_verdict`,
 `story_move`, `story_cancel` or `foreman_*`. `status` and `epic_show`
 show "foreman F-… (agent, working)", idle, starting or stopped.
@@ -1909,8 +1909,7 @@ with the object id so that exactly what was checked is pushed. It never
 uses `--tags`, `--follow-tags`, `--mirror`, `+` or `--force`. A refusal
 changes nothing and writes no receipt. The receipt's identity is
 `refs/tags/NAME`, so it cannot clash with a branch receipt.
-`M-x rat-kingdom-publish-tag` is the user's own way in. `tag_create` is
-not built yet.
+`M-x rat-kingdom-publish-tag` is the user's own way in.
 
 **Built:** the version check (R8). A version name is
 `v?MAJOR.MINOR[.PATCH][-PRE][+BUILD]`, and its version is the name
@@ -1943,6 +1942,38 @@ and `:version-files` names them. Both are nil if no file gave a
 version. The answer adds `Version 0.2.0 in naur.el matches.` or `No
 version file was found, so the version was not checked.` for a version
 tag.
+
+**Built:** `tag_create` (repo, tag, branch, optional message, optional
+remote defaulting to `origin`), the king's alone. It makes an annotated
+tag at the tip of a local branch with `git tag -a -m MESSAGE NAME
+COMMIT` (`rat-kingdom-git-tag-create`). It never pushes and writes no
+tuple: Git keeps the tag, and `publish` writes the receipt. It does not
+ask Git to sign. If the user's `tag.gpgSign` is true, Git signs. The
+default message is `REPO VERSION` for a version name, for example
+`naur.el 0.3.0`, else `REPO TAG`. It checks the name as `publish` does
+(R3), the repository and the remote (R2), and the branch (R10). If the
+tag exists here at the branch's commit, it answers that the tag exists
+and changes nothing. If the tag exists here at another commit, it
+refuses (R5). It reads the remote's tag with `git ls-remote --tags`. If
+the remote has the tag, it refuses (R6). If the remote cannot be
+reached, it makes the tag and says that `publish` checks the remote
+again. It runs the version check (R8) before it makes the tag. The
+answer says whether the branch is on the remote at this commit, for
+example `Made tag v0.3.0 in naur.el: annotated, at 1a2b3c4d5e6f, the
+tip of main. Version 0.3.0 in naur.el matches. It is local only. main
+is on origin, so the tag can be published with publish tag=v0.3.0 when
+the user asks for that push.` If the branch is not there, the answer
+ends `main is not on origin at this commit yet. Publish main first,
+then the tag.`
+
+The king's instructions have a tag rule next to the push rule. The king
+makes a tag only with `tag_create`, and only when the user asks in the
+conversation for that tag or for a release. It pushes a tag only when
+the user asks for that push. If a release needs a branch push that the
+user did not name, it states the full plan and waits for a yes. It may
+propose a tag in a reply to the user, in one sentence. An engine message
+is never a request to make or push a tag. It follows the repository's
+tag form, or `vX.Y.Z` if the repository has no tags.
 
 ## 12. Guards
 

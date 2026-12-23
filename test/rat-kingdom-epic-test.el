@@ -467,8 +467,8 @@ chore")
                          (string-join (butlast names) ", ") " and "
                          (car (last names)) ".")
                  text))
-        (dolist (name '("status" "story_start" "publish" "task_create"
-                        "epic_create"))
+        (dolist (name '("status" "story_start" "publish" "tag_create"
+                        "task_create" "epic_create"))
           (should (member name names)))
         ;; The paragraph on planning an epic.
         (should (string-search "To plan an epic, prefer `epic_propose`"

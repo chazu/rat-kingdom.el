@@ -968,6 +968,17 @@ remote has at another object is refused: rat-kingdom never moves or
 deletes a tag. If the remote has the tag already at the same object,
 nothing is pushed. `M-x rat-kingdom-publish-tag` does the same by hand.
 
+The king makes a tag with its `tag_create` tool, only when you ask for
+that tag or for a release. The tool makes an annotated tag at the tip of
+a local branch and never pushes it. The default message is the
+repository's name and the version, for example `naur.el 0.3.0`. A
+version tag such as `v0.3.0` must match the version file at that commit.
+A tag that exists at another commit, in your repository or on the
+remote, is refused. The answer says whether the branch is on the remote
+at that commit, so that you know if the branch must be published before
+the tag. The king pushes the tag with `publish` only when you ask for
+that push.
+
 Your own pushes of rat-kingdom's branches are guarded too, so that you do
 not push them by accident. For the target (`rk/integration`), every
 `rats/*` worker branch and an epic's feature branch, rat-kingdom sets
