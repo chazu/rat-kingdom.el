@@ -295,5 +295,213 @@ MORE is more of the payload, such as `:topic' or `:story'."
     (with-current-buffer "*rat-kingdom-docs*"
       (should (equal (car (car (rat-kingdom-docs-test--rows))) "D-0005")))))
 
+;;;; Doc ids as buttons
+
+(defmacro rat-kingdom-docs-test--with-links (space &rest body)
+  "Run BODY in a temporary buffer with `rat-kingdom-doc-links-mode' on.
+The buffer's doc ids name docs of SPACE."
+  (declare (indent 1) (debug t))
+  `(with-temp-buffer
+     (setq rat-kingdom-doc-links-space ,space)
+     (rat-kingdom-doc-links-mode 1)
+     ,@body))
+
+(defun rat-kingdom-docs-test--links ()
+  "Return the doc ids that are buttons in this buffer, with their positions.
+Each is (ID START END).  Fontify the buffer first, as redisplay would."
+  (jit-lock-fontify-now)
+  (sort (delq nil
+              (mapcar (lambda (overlay)
+                        (and (overlay-get overlay 'rat-kingdom-doc-link)
+                             (list (overlay-get overlay 'rat-kingdom-doc)
+                                   (overlay-start overlay)
+                                   (overlay-end overlay))))
+                      (overlays-in (point-min) (point-max))))
+        (lambda (a b) (< (nth 1 a) (nth 1 b)))))
+
+(ert-deftest rat-kingdom-docs-test-links-only-live-ids ()
+  (rat-kingdom-docs-test-with-space space
+    (rat-kingdom-docs-test--three space)
+    (rat-kingdom-docs-test--with-links space
+      (insert "Read D-0001 and (D-0003).\n"
+              "Unknown: D-ffff. Malformed: D-01, D-00011, XD-0001, d-0001, \
+D-000G, D-0001x.\n")
+      (let ((links (rat-kingdom-docs-test--links)))
+        (should (equal (mapcar #'car links) '("D-0001" "D-0003")))
+        (should (equal (buffer-substring (nth 1 (car links)) (nth 2 (car links)))
+                       "D-0001")))
+      ;; The help-echo shows the doc's title.
+      (goto-char (point-min))
+      (search-forward "D-0003")
+      (let ((button (button-at (1- (point)))))
+        (should button)
+        (should (string-search "Third" (button-get button 'help-echo))))
+      ;; The text itself has no new properties.
+      (should-not (next-single-property-change (point-min) 'button))
+      ;; Off, the mode leaves no buttons.
+      (rat-kingdom-doc-links-mode -1)
+      (should-not (rat-kingdom-docs-test--links)))))
+
+(ert-deftest rat-kingdom-docs-test-links-do-not-open-a-space ()
+  ;; With no space of its own and no open default space, the mode makes
+  ;; no buttons, and it does not open the default space.
+  (let ((rat-kingdom-space--default nil))
+    (with-temp-buffer
+      (rat-kingdom-doc-links-mode 1)
+      (insert "See D-0001.")
+      (should-not (rat-kingdom-docs-test--links))
+      (should-not rat-kingdom-space--default))))
+
+(ert-deftest rat-kingdom-docs-test-links-open-the-doc ()
+  (rat-kingdom-docs-test-with-space space
+    (rat-kingdom-docs-test--three space)
+    (rat-kingdom-docs-test--with-links space
+      (insert "See D-0002.")
+      (rat-kingdom-docs-test--links)
+      (let (opened)
+        (cl-letf (((symbol-function 'rat-kingdom-doc-open)
+                   (lambda (id &optional in) (push (list id in) opened))))
+          (goto-char (point-min))
+          (search-forward "D-00")
+          (push-button))
+        (should (equal opened (list (list "D-0002" space))))))))
+
+(ert-deftest rat-kingdom-docs-test-links-in-text-inserted-later ()
+  (rat-kingdom-docs-test-with-space space
+    (rat-kingdom-docs-test--three space)
+    (rat-kingdom-docs-test--with-links space
+      (insert (propertize "Agent: " 'read-only t 'font-lock-face 'bold))
+      (should-not (rat-kingdom-docs-test--links))
+      ;; Text that streams in, in parts, as agent-shell inserts it, and
+      ;; is read-only with its own properties.
+      (let ((inhibit-read-only t))
+        (insert (propertize "see D-00" 'read-only t 'font-lock-face 'bold))
+        (should-not (rat-kingdom-docs-test--links))
+        (insert (propertize "03 now" 'read-only t 'font-lock-face 'bold)))
+      (should (equal (mapcar #'car (rat-kingdom-docs-test--links)) '("D-0003")))
+      ;; The text keeps its properties and stays read-only.
+      (goto-char (point-min))
+      (search-forward "D-0003")
+      (should (get-text-property (1- (point)) 'read-only))
+      (should (eq (get-text-property (1- (point)) 'font-lock-face) 'bold))
+      (should-error (insert "x") :type 'text-read-only)
+      ;; A doc written later turns its id into a button, and a forgotten
+      ;; doc's id is a button no more.
+      (goto-char (point-max))
+      (let ((inhibit-read-only t))
+        (insert "\nThen D-0004."))
+      (should (equal (mapcar #'car (rat-kingdom-docs-test--links)) '("D-0003")))
+      (should (memq #'rat-kingdom-doc-links--on-change
+                    rat-kingdom-space-change-functions))
+      (rat-kingdom-docs-test--put space "demo" "D-0004" "Fourth" "draft")
+      (should (equal (mapcar #'car (rat-kingdom-docs-test--links))
+                     '("D-0003" "D-0004")))
+      (rat-kingdom-doc-forget space "D-0003")
+      (should (equal (mapcar #'car (rat-kingdom-docs-test--links))
+                     '("D-0004"))))))
+
+(ert-deftest rat-kingdom-docs-test-links-in-the-list-and-viewer ()
+  (rat-kingdom-docs-test-with-space space
+    (rat-kingdom-docs-test--three space)
+    (rat-kingdom-docs-test--put space "demo" "D-0004" "Fourth" "draft"
+                                :body "Read D-0001 first.")
+    ;; In the list, the id is a button that opens the doc.
+    (rat-kingdom-docs nil space)
+    (rat-kingdom-docs-test--goto "D-0002")
+    (let (opened)
+      (cl-letf (((symbol-function 'rat-kingdom-doc-open)
+                 (lambda (id &optional in) (push (list id in) opened))))
+        (search-forward "D-00")
+        (should (button-at (point)))
+        (push-button))
+      (should (equal opened (list (list "D-0002" space)))))
+    ;; In the viewer, a doc id in the text is a button.
+    (with-current-buffer (rat-kingdom-doc-open "D-0004" space)
+      (should rat-kingdom-doc-links-mode)
+      (should (member "D-0001" (mapcar #'car (rat-kingdom-docs-test--links)))))))
+
+;;;; Telling the user
+
+(defmacro rat-kingdom-docs-test--notices (&rest body)
+  "Run BODY and return the doc notices it showed the user, oldest first."
+  (declare (indent 0) (debug t))
+  (let ((notices (make-symbol "notices")))
+    `(let ((,notices nil))
+       (cl-letf (((symbol-function 'message)
+                  (lambda (format-string &rest args)
+                    (let ((text (and format-string
+                                     (apply #'format-message format-string
+                                            args))))
+                      (when (and text (string-match-p
+                                       "\\`rat-kingdom: docs? D-" text))
+                        (push text ,notices))
+                      text))))
+         ,@body)
+       (nreverse ,notices))))
+
+(ert-deftest rat-kingdom-docs-test-notice-once-for-each-event ()
+  (rat-kingdom-docs-test-with-space space
+    (rat-kingdom-docs-test--three space)
+    (rat-kingdom-docs-test--put space "demo" "D-0004" "Fourth" "draft"
+                                :story "S-8")
+    (rat-kingdom-docs-test--put space "demo" "D-0005" "Fifth" "draft"
+                                :story "S-8")
+    (let ((rat-kingdom-doc-notify-user t))
+      ;; A story whose drafts wait for review: one notice for them all.
+      (should (equal (rat-kingdom-docs-test--notices
+                       (rat-kingdom-doc--story-event
+                        space 'review '(:scope "demo" :identity "S-8")))
+                     '("rat-kingdom: docs D-0004, D-0005 are ready for review: \
+Fourth; Fifth. M-x rat-kingdom-doc-open")))
+      (should (equal (rat-kingdom-docs-test--notices
+                       (rat-kingdom-doc--story-event
+                        space 'review '(:scope "demo" :identity "S-7")))
+                     '("rat-kingdom: doc D-0003 is ready for review: Third. \
+M-x rat-kingdom-doc-open")))
+      ;; A story with no drafts, and other events, show nothing.
+      (should-not (rat-kingdom-docs-test--notices
+                    (rat-kingdom-doc--story-event
+                     space 'review '(:scope "demo" :identity "S-6"))
+                    (rat-kingdom-doc--story-event
+                     space 'parked '(:scope "demo" :identity "S-8"))))
+      ;; A pass approves the drafts: one notice.  A fix shows nothing.
+      (should-not (rat-kingdom-docs-test--notices
+                    (rat-kingdom-doc--approve space
+                                              '(:scope "demo" :identity "S-8")
+                                              '(:value "fix"))))
+      (should (equal (rat-kingdom-docs-test--notices
+                       (rat-kingdom-doc--approve space
+                                                 '(:scope "demo" :identity "S-8")
+                                                 '(:value "pass")))
+                     '("rat-kingdom: docs D-0004, D-0005 are approved: \
+Fourth; Fifth. M-x rat-kingdom-doc-open")))
+      ;; The user approves one draft in the list: one notice.
+      (rat-kingdom-docs nil space)
+      (rat-kingdom-docs-test--goto "D-0003")
+      (should (equal (rat-kingdom-docs-test--notices
+                       (cl-letf (((symbol-function 'yes-or-no-p)
+                                  (lambda (_prompt) t)))
+                         (rat-kingdom-docs-approve)))
+                     '("rat-kingdom: doc D-0003 is approved: Third. \
+M-x rat-kingdom-doc-open"))))))
+
+(ert-deftest rat-kingdom-docs-test-notice-can-be-turned-off ()
+  (rat-kingdom-docs-test-with-space space
+    (rat-kingdom-docs-test--three space)
+    (let ((rat-kingdom-doc-notify-user nil))
+      (should-not (rat-kingdom-docs-test--notices
+                    (rat-kingdom-doc--story-event
+                     space 'review '(:scope "demo" :identity "S-7"))
+                    (rat-kingdom-doc--approve space
+                                              '(:scope "demo" :identity "S-7")
+                                              '(:value "pass"))
+                    (rat-kingdom-doc-approve space "D-0002")))
+      (should (equal (rat-kingdom-doc--field (rat-kingdom-doc-get space "D-0003")
+                                             :status)
+                     "approved"))
+      (should (equal (rat-kingdom-doc--field (rat-kingdom-doc-get space "D-0002")
+                                             :status)
+                     "approved")))))
+
 (provide 'rat-kingdom-docs-test)
 ;;; rat-kingdom-docs-test.el ends here

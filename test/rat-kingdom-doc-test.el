@@ -10,6 +10,7 @@
 ;;; Code:
 
 (require 'ert)
+(require 'cl-lib)
 (require 'rat-kingdom-test-helper)
 (require 'rat-kingdom)
 (require 'rat-kingdom-doc)
@@ -268,6 +269,50 @@ draft\n\nFirst doc." one)
       (should (string-search
                (format "%s: One, approved" one)
                (rat-kingdom-king-test--ok "story_show" '(story . "S-1"))))
+      (should-not (rat-kingdom-reaction-failures space)))))
+
+(defun rat-kingdom-doc-test--notices (function)
+  "Call FUNCTION and return the doc notices it showed the user."
+  (let (notices)
+    (cl-letf (((symbol-function 'message)
+               (lambda (format-string &rest args)
+                 (let ((text (and format-string
+                                  (apply #'format-message format-string args))))
+                   (when (and text
+                              (string-match-p "\\`rat-kingdom: docs? D-" text))
+                     (push text notices))
+                   text))))
+      (funcall function))
+    (nreverse notices)))
+
+(ert-deftest rat-kingdom-doc-test-user-is-told-of-review-and-approval ()
+  (rat-kingdom-doc-test-with-repo (space _path)
+    (rat-kingdom-king-test--start space)
+    (rat-kingdom-doc-test--start space "S-1")
+    (let* ((rat-kingdom-doc-notify-user t)
+           (one (rat-kingdom-doc-test--write-ok "S-1.1" "One" "First doc."))
+           (two (rat-kingdom-doc-test--write-ok "S-1.1" "Two" "Second doc.")))
+      ;; When the drafts wait for review, the user is told once.
+      (should (equal (rat-kingdom-doc-test--notices
+                      (lambda ()
+                        (should-not (cdr (rat-kingdom-doc-test--finish "S-1.1")))
+                        (rat-kingdom-reaction-run space)))
+                     (list (format "rat-kingdom: docs %s, %s are ready for \
+review: One; Two. M-x rat-kingdom-doc-open" one two))))
+      ;; The king's news is as it was.
+      (let ((news (car (last (rat-kingdom-king-test--news space)))))
+        (should (string-search (format "Its docs, which story_diff shows in \
+full: %s: One; %s: Two." one two)
+                               news)))
+      ;; When a pass approves them, the user is told once more.
+      (should (equal (rat-kingdom-doc-test--notices
+                      (lambda ()
+                        (rat-kingdom-king-test--ok "verdict" '(story . "S-1")
+                                                   '(value . "pass"))
+                        (rat-kingdom-reaction-run space)))
+                     (list (format "rat-kingdom: docs %s, %s are approved: \
+One; Two. M-x rat-kingdom-doc-open" one two))))
+      (should (equal (rat-kingdom-doc-test--field space one :status) "approved"))
       (should-not (rat-kingdom-reaction-failures space)))))
 
 (ert-deftest rat-kingdom-doc-test-branch-with-commits-is-kept ()

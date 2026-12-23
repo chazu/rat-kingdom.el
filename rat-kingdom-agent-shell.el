@@ -65,6 +65,10 @@
 ;; so Claude Code's own SessionEnd hooks never run for it.  In their
 ;; place `rat-kingdom-agent-shell-session-end-command' is started,
 ;; detached, with the session's transcript file.
+;;
+;; In the king's shell and in the shells of consuls, each doc id that
+;; names a live doc is a button that opens the doc
+;; (`rat-kingdom-doc-links-mode', in rat-kingdom-docs.el).
 
 ;;; Code:
 
@@ -91,6 +95,7 @@
 (declare-function rat-kingdom-run-exited "rat-kingdom-run")
 (declare-function rat-kingdom-run-update "rat-kingdom-run")
 (declare-function rat-kingdom-run-label "rat-kingdom-run")
+(autoload 'rat-kingdom-doc-links-mode "rat-kingdom-docs")
 (defvar rat-kingdom-run-idle-functions)
 (defvar rat-kingdom-run-buffer-id)
 
@@ -622,6 +627,14 @@ chosen; see `rat-kingdom-agent-shell--model'."
          config :default-model-id (lambda () model))
       config)))
 
+(defun rat-kingdom-agent-shell-doc-links-p (run)
+  "Return non-nil if the shell of RUN shows doc ids as buttons.
+That is the king's shell and the shell of a run in a conversational
+role, such as a consul (`rat-kingdom-consul-role-p').  See
+`rat-kingdom-doc-links-mode'."
+  (or (rat-kingdom-agent-shell--king-p run)
+      (rat-kingdom-consul-role-p (plist-get run :role))))
+
 (defun rat-kingdom-agent-shell-start (run prompt)
   "Start an agent-shell for RUN, send it PROMPT and return its buffer.
 The agent is RUN's `:agent'; see `rat-kingdom-agent-shell-config'.  If
@@ -646,6 +659,8 @@ RUN has `:resume', take that session up again, with the same agent."
          (sent nil))
     (with-current-buffer buffer
       (setq-local rat-kingdom-run-buffer-id id)
+      (when (rat-kingdom-agent-shell-doc-links-p run)
+        (rat-kingdom-doc-links-mode 1))
       (let ((previous (bound-and-true-p
                        agent-shell-permission-responder-function)))
         (setq-local agent-shell-permission-responder-function

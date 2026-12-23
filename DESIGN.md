@@ -591,6 +591,35 @@ is never reused. The user lists, reads, approves and forgets docs with
 `M-x rat-kingdom-docs` and `M-x rat-kingdom-doc-open` (`rat-kingdom-docs.el`).
 The king shows them a doc with `doc_show` and the list with `docs_show`.
 
+`rat-kingdom-doc-links-mode` (`rat-kingdom-docs.el`) is a buffer-local
+minor mode. It makes each doc id (`D-` and four hex digits, as a whole
+symbol) that names a live doc a button that calls
+`rat-kingdom-doc-open`, with the doc's title as its help-echo. It finds
+the ids with `jit-lock-register`, as `bug-reference-mode` does, so it
+looks only at text that Emacs shows, and text inserted later is looked
+at again. The buttons are overlays that evaporate, so agent-shell's text,
+its read-only text and its own properties do not change. The mode uses
+the buffer's own space (`rat-kingdom-doc-links-space`, or the doc
+buffer's space), or else the default space only if it is open. After a
+change to a doc, each buffer with the mode is fontified again, so a new
+doc's id becomes a button. `rat-kingdom-agent-shell-start` turns the
+mode on in the king's shell and in the shell of each run in a
+conversational role (`rat-kingdom-agent-shell-doc-links-p`). The doc
+viewer turns it on too. In the list, the id cell is a button, as the
+title cell is. The story board and the issue inspector use a2ui, and do
+not have the mode.
+
+The user is told directly of doc events, in the echo area, if
+`rat-kingdom-doc-notify-user` is non-nil (the default). There is one
+message for each event (`rat-kingdom-doc--notify`), with the ids and
+titles of the docs and the hint `M-x rat-kingdom-doc-open`. The events
+are: a story waits for review and has drafts
+(`rat-kingdom-doc--story-event`, on `review`), a pass verdict approves
+a story's drafts (`rat-kingdom-doc--approve`), and the user approves a
+draft (`rat-kingdom-doc-approve`). The king's news is unchanged. The
+message is shown inside the engine's transaction, so a transaction that
+fails after it can leave a message for an event that did not happen.
+
 - **The `research` workflow** is built in:
 
   ```elisp

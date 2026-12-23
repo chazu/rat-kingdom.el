@@ -286,5 +286,15 @@ function that returns \"agent-shell-default\".  No agent is started."
                                 :state '((:client . client))
                                 :tool-call-id "t1"))))))
 
+;;;; Doc links
+
+(ert-deftest rat-kingdom-agent-shell-test-doc-links-in-king-and-consuls ()
+  (should (rat-kingdom-agent-shell-doc-links-p '(:id "king" :role "king")))
+  (should (rat-kingdom-agent-shell-doc-links-p '(:id "C-1a2b" :role "consul")))
+  (should-not (rat-kingdom-agent-shell-doc-links-p '(:id "S-1.1" :role "rat")))
+  (should-not (rat-kingdom-agent-shell-doc-links-p
+               '(:id "S-1.1" :role "researcher")))
+  (should (fboundp 'rat-kingdom-doc-links-mode)))
+
 (provide 'rat-kingdom-agent-shell-test)
 ;;; rat-kingdom-agent-shell-test.el ends here
