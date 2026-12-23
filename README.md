@@ -960,6 +960,14 @@ fast-forward is refused and the error is reported), and writes a
 `published` tuple as a receipt. `M-x rat-kingdom-publish` does the same by
 hand.
 
+`publish` can also push one tag, such as `v0.2.0`, to the tag of the same
+name on the remote. Give it `tag` and not `branch`. Only that tag is
+pushed, never `--tags` or `--follow-tags`. The tag's commit must already
+be on a branch of the remote, so publish the branch first. A tag that the
+remote has at another object is refused: rat-kingdom never moves or
+deletes a tag. If the remote has the tag already at the same object,
+nothing is pushed. `M-x rat-kingdom-publish-tag` does the same by hand.
+
 Your own pushes of rat-kingdom's branches are guarded too, so that you do
 not push them by accident. For the target (`rk/integration`), every
 `rats/*` worker branch and an epic's feature branch, rat-kingdom sets
@@ -976,8 +984,8 @@ off. The default is t. See DESIGN.md, section 12.
 Everything the king does has a command, for when you would sooner do it
 by hand: `rat-kingdom-add-repo`, `rat-kingdom-start-story`,
 `rat-kingdom-move-story`, `rat-kingdom-review-story`,
-`rat-kingdom-cancel-story`, `rat-kingdom-publish`. `M-x
-rat-kingdom-inspect` shows the space. `M-x rat-kingdom-king-restart`
+`rat-kingdom-cancel-story`, `rat-kingdom-publish`,
+`rat-kingdom-publish-tag`. `M-x rat-kingdom-inspect` shows the space. `M-x rat-kingdom-king-restart`
 restarts the king's session in place, keeping the conversation, so that it
 fetches its tools afresh. `M-x rat-kingdom-king-compact` compacts the king's conversation, as
 `/compact` does; the king can do it itself with `compact_self`.

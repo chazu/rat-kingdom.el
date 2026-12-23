@@ -20,8 +20,8 @@
 ;;
 ;; The one push is `rat-kingdom-git-publish', which the user, or the king
 ;; on the user's explicit request, calls to push one branch to one
-;; remote.  It never forces, and it writes a `published' tuple as a
-;; receipt.  The branches rat-kingdom makes are guarded, in the
+;; remote.  `rat-kingdom-git-publish-tag' pushes one tag the same way.
+;; Neither forces, and each writes a `published' tuple as a receipt.  The branches rat-kingdom makes are guarded, in the
 ;; repository's Git configuration, from a push that names no remote
 ;; (`rat-kingdom-git-push-guard'), so that the user does not push them
 ;; by accident; `publish' names its remote, and is not affected.
@@ -439,21 +439,161 @@ forced:\n%s"
                       :time (format-time-string "%FT%T%z"))
        :actor actor))))
 
+(defun rat-kingdom-git--remote-tag (path remote tag)
+  "Return what TAG is at on REMOTE of the repository at PATH, or nil.
+The value is (OBJECT . COMMIT).  OBJECT is the object the remote's tag
+names.  COMMIT is the commit it peels to, as the remote says.  For a
+lightweight tag, the two are the same.  Return nil if REMOTE has no
+such tag."
+  (let* ((ref (concat "refs/tags/" tag))
+         (pairs (mapcar (lambda (line) (split-string line "\t"))
+                        (split-string
+                         (rat-kingdom-git path "ls-remote" "--tags" remote ref)
+                         "\n" t)))
+         (object (car (cl-find ref pairs :key #'cadr :test #'equal)))
+         (peeled (car (cl-find (concat ref "^{}") pairs :key #'cadr
+                               :test #'equal))))
+    (and object (cons object (or peeled object)))))
+
+(defun rat-kingdom-git--on-remote-branch (path remote commit)
+  "Check that COMMIT is on a branch of REMOTE of the repository at PATH.
+Return nil if it is.  Else return :missing if some of the remote's
+branch tips are not in the local repository, or :no if all are.  No
+fetch is done: each tip that exists locally is checked with
+`git merge-base --is-ancestor'."
+  (let ((missing nil))
+    (cl-dolist (line (split-string (rat-kingdom-git path "ls-remote" "--heads"
+                                                    remote)
+                                   "\n" t)
+                     (if missing :missing :no))
+      (let ((tip (car (split-string line))))
+        (if (rat-kingdom-git-ok-p path "cat-file" "-e" (concat tip "^{commit}"))
+            (when (rat-kingdom-git-ancestor-p path commit tip)
+              (cl-return nil))
+          (setq missing t))))))
+
+(cl-defun rat-kingdom-git-publish-tag (space name tag &key remote actor)
+  "Push the tag TAG of the repository NAME in SPACE to REMOTE.
+Return a receipt.  TAG is a local tag.  REMOTE is one of the
+repository's remotes, by default \"origin\".  The object the tag names
+is pushed to the tag of the same name on REMOTE, and no other ref.
+
+The push is refused, and nothing is written, if TAG is not a tag name,
+if the repository has no such tag, if the tag does not point to a
+commit, if REMOTE has the tag at another object, or if the tag's
+commit is on no branch of REMOTE.  rat-kingdom never moves or deletes
+a tag.  If REMOTE has the tag at the same object, nothing is pushed,
+and the receipt has `:old' equal to `:new'.  The push is never forced.
+If Git refuses it, Git's error is signalled as `rat-kingdom-git-error'.
+
+Git is run here, in Emacs, with the user's own configuration, hooks
+and credentials.  It waits for the remote.
+
+The receipt is a `published' tuple in SPACE, scoped to NAME, with the
+identity refs/tags/TAG.  Its payload has `:tag', `:kind' (\"annotated\"
+or \"lightweight\"), `:commit', `:old' (the object the remote had, or
+nil), `:new' (the tag's object), `:remote', `:url', `:actor' (ACTOR,
+by default \"user\"), `:time' and `:version', which is nil for now."
+  (let* ((repo (or (rat-kingdom-repo-get space name)
+                   (error "There is no repository called %s" name)))
+         (path (plist-get repo :path))
+         (remote (or remote "origin"))
+         (actor (or actor "user"))
+         (ref (concat "refs/tags/" (if (stringp tag) tag ""))))
+    (unless (and (stringp tag)
+                 (not (string-empty-p tag))
+                 (not (memq (aref tag 0) '(?- ?+)))
+                 (not (string-search ":" tag))
+                 (rat-kingdom-git-ok-p path "check-ref-format" ref))
+      (error "Not a tag name: %S" tag))
+    (unless (member remote (split-string (rat-kingdom-git path "remote") "\n" t))
+      (error "%s has no remote called %s" name remote))
+    (unless (rat-kingdom-git-ok-p path "rev-parse" "--verify" "--quiet" ref)
+      (error "%s has no tag %s.  Make it first" name tag))
+    (let* ((object (rat-kingdom-git path "rev-parse" "--verify" "--quiet" ref))
+           (commit (if (rat-kingdom-git-ok-p path "rev-parse" "--verify" "--quiet"
+                                             (concat ref "^{commit}"))
+                       (rat-kingdom-git-rev path ref)
+                     (error "%s does not point to a commit" tag)))
+           (kind (if (equal (rat-kingdom-git path "cat-file" "-t" object) "tag")
+                     "annotated"
+                   "lightweight"))
+           (old (rat-kingdom-git--remote-tag path remote tag)))
+      (when (and old (not (equal (car old) object)))
+        (error "%s has tag %s at %s, not %s.  rk never moves or deletes a tag%s"
+               remote tag (substring (car old) 0 12) (substring object 0 12)
+               (if (equal (cdr old) commit)
+                   (format ".  Both peel to commit %s, so the release is \
+already on %s"
+                           (substring commit 0 12) remote)
+                 "")))
+      (unless old
+        (when-let* ((problem (rat-kingdom-git--on-remote-branch
+                              path remote commit)))
+          (error "Commit %s is on no branch of %s.  Publish the branch first%s"
+                 (substring commit 0 12) remote
+                 (if (eq problem :missing)
+                     ".  Some of the remote's branches are not here: fetch \
+first (repo_sync)"
+                   "")))
+        ;; The object, not the name, so that exactly what was checked is
+        ;; pushed.  One explicit refspec, no `+', no --force, no --tags.
+        (pcase-let ((`(,exit ,output ,errors)
+                     (rat-kingdom-git--run path (list "push" "--no-follow-tags"
+                                                      remote
+                                                      (concat object ":" ref)))))
+          (unless (eql exit 0)
+            (signal 'rat-kingdom-git-error
+                    (list (format "Pushing tag %s of %s to %s failed; nothing \
+was forced:\n%s"
+                                  tag name remote
+                                  (string-trim
+                                   (string-join (list errors output) "\n"))))))))
+      (rat-kingdom-space-out
+       space 'published :scope name :identity ref
+       :payload (list :tag tag :kind kind :commit commit
+                      :old (car old) :new object
+                      :remote remote
+                      :url (ignore-errors
+                             (rat-kingdom-git path "remote" "get-url" "--push"
+                                              remote))
+                      :actor actor
+                      :time (format-time-string "%FT%T%z")
+                      :version nil)
+       :actor actor))))
+
+(defun rat-kingdom-git--describe-tag (receipt)
+  "Return a line saying what the tag receipt RECEIPT records."
+  (let* ((payload (plist-get receipt :payload))
+         (commit (substring (plist-get payload :commit) 0 12))
+         (url (or (plist-get payload :url) "no URL")))
+    (if (equal (plist-get payload :old) (plist-get payload :new))
+        (format "Tag %s of %s is already on %s (%s) at %s; nothing changed."
+                (plist-get payload :tag) (plist-get receipt :scope)
+                (plist-get payload :remote) url commit)
+      (format "Pushed tag %s of %s to %s (%s): new %s tag at %s."
+              (plist-get payload :tag) (plist-get receipt :scope)
+              (plist-get payload :remote) url
+              (plist-get payload :kind) commit))))
+
 (defun rat-kingdom-git-publish-describe (receipt)
-  "Return a line saying what the `published' tuple RECEIPT records."
+  "Return a line saying what the `published' tuple RECEIPT records.
+A receipt with `:tag' in its payload is for a tag, else for a branch."
   (let ((payload (plist-get receipt :payload)))
-    (format "Pushed %s of %s to %s (%s): %s."
-            (plist-get payload :branch) (plist-get receipt :scope)
-            (plist-get payload :remote) (or (plist-get payload :url) "no URL")
-            (let ((old (plist-get payload :old))
-                  (new (plist-get payload :new)))
-              (cond ((null old)
-                     (format "new branch at %s" (substring new 0 12)))
-                    ((equal old new)
-                     (format "already at %s; nothing changed"
-                             (substring new 0 12)))
-                    (t (format "%s..%s" (substring old 0 12)
-                               (substring new 0 12))))))))
+    (if (plist-get payload :tag)
+        (rat-kingdom-git--describe-tag receipt)
+      (format "Pushed %s of %s to %s (%s): %s."
+              (plist-get payload :branch) (plist-get receipt :scope)
+              (plist-get payload :remote) (or (plist-get payload :url) "no URL")
+              (let ((old (plist-get payload :old))
+                    (new (plist-get payload :new)))
+		(cond ((null old)
+                       (format "new branch at %s" (substring new 0 12)))
+                      ((equal old new)
+                       (format "already at %s; nothing changed"
+                               (substring new 0 12)))
+                      (t (format "%s..%s" (substring old 0 12)
+				 (substring new 0 12)))))))))
 
 (provide 'rat-kingdom-git)
 ;;; rat-kingdom-git.el ends here

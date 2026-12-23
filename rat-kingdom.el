@@ -430,6 +430,41 @@ See `rat-kingdom-git-publish'."
                  (rat-kingdom-git-publish (rat-kingdom-space-default) repo branch
                                           :remote remote :actor "user"))))
 
+(defun rat-kingdom--read-repo (space)
+  "Ask for a registered repository of SPACE and return its record."
+  (let ((names (mapcar (lambda (repo) (plist-get repo :name))
+                       (rat-kingdom-repo-list space))))
+    (unless names
+      (user-error "Register a repository first: M-x rat-kingdom-add-repo"))
+    (rat-kingdom-repo-get space (completing-read "Repository: " names nil t))))
+
+;;;###autoload
+(defun rat-kingdom-publish-tag (repo tag &optional remote)
+  "Push the tag TAG of the registered repository REPO to REMOTE.
+REMOTE defaults to \"origin\".  Only that one tag is pushed, and it is
+never forced.  A receipt is written to the space.  See
+`rat-kingdom-git-publish-tag'."
+  (interactive
+   (let* ((repo (rat-kingdom--read-repo (rat-kingdom-space-default)))
+          (path (plist-get repo :path))
+          (tag (completing-read
+                "Tag: "
+                (split-string (rat-kingdom-git path "tag" "--sort=-creatordate")
+                              "\n" t)
+                nil t))
+          (remote (completing-read
+                   "Remote: " (split-string (rat-kingdom-git path "remote")
+                                            "\n" t)
+                   nil t nil nil "origin")))
+     (unless (yes-or-no-p (format "Push tag %s of %s to %s? " tag
+                                  (plist-get repo :name) remote))
+       (user-error "Not pushed"))
+     (list (plist-get repo :name) tag remote)))
+  (message "%s" (rat-kingdom-git-publish-describe
+                 (rat-kingdom-git-publish-tag (rat-kingdom-space-default)
+                                              repo tag
+                                              :remote remote :actor "user"))))
+
 ;;;; For other packages
 
 ;;;###autoload

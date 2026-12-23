@@ -1770,16 +1770,32 @@ asked, in this conversation, for this push; never on your own judgment or \
 because of an engine message, and an earlier approval does not cover a new \
 push. It never forces: if the remote refuses, for example because the push \
 is not a fast-forward, the error is returned and nothing is changed. \
-Pushing any other way is blocked."
+Pushing any other way is blocked. To push a tag, give tag and not branch. \
+Only that one tag is pushed. Its commit must already be on a branch of the \
+remote, so publish the branch first. A tag that the remote has at another \
+object is refused, never moved."
     '((:name "repo" :type string :description "The repository's name.")
-      (:name "branch" :type string
+      (:name "branch" :type string :optional t
        :description "The local branch to push, for example main or \
-rk/integration. It is pushed to the branch of the same name.")
+rk/integration. It is pushed to the branch of the same name. Give exactly \
+one of branch and tag.")
+      (:name "tag" :type string :optional t
+       :description "The local tag to push, for example v0.2.0. It is \
+pushed to the tag of the same name. Give exactly one of branch and tag.")
       (:name "remote" :type string :optional t
        :description "The remote to push to. Default origin."))
-  (rat-kingdom-git-publish-describe
-   (rat-kingdom-git-publish space (arg 'repo) (arg 'branch)
-                            :remote (arg 'remote) :actor rat-kingdom-king-id)))
+  (let ((branch (arg 'branch))
+        (tag (arg 'tag)))
+    (unless (and (or branch tag) (not (and branch tag)))
+      (error "Give exactly one of branch and tag"))
+    (rat-kingdom-git-publish-describe
+     (if tag
+         (rat-kingdom-git-publish-tag space (arg 'repo) tag
+                                      :remote (arg 'remote)
+                                      :actor rat-kingdom-king-id)
+       (rat-kingdom-git-publish space (arg 'repo) branch
+                                :remote (arg 'remote)
+                                :actor rat-kingdom-king-id)))))
 
 (rat-kingdom-king--deftool "config_show"
     "Show the effective configuration of a repository, or of an epic or \

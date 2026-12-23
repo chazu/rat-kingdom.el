@@ -134,7 +134,7 @@ is the audit trail and can be replayed.
 | `event` | affine | ingress, engine | something happened outside or inside |
 | `stuck` | persistent | watchdog | a token that cannot move |
 | `repo` | persistent | user | a registered repository: path, target branch, check, setup |
-| `published` | persistent | king `publish`, user | a push receipt: repo (scope), branch, remote and URL, old and new remote commit, actor, time |
+| `published` | persistent | king `publish`, user | a push receipt: repo (scope), branch, remote and URL, old and new remote commit, actor, time. For a tag, the identity is `refs/tags/NAME` and the payload has `:tag`, `:kind` (annotated or lightweight), `:commit`, the old and new remote object, `:version` and no `:branch` |
 | `epic` | persistent | king's epic tools, engine | a running epic, scoped to its repo and named by its br id: `:state` (`running`, `paused`, `landing`, `done`, `cancelled`), `:title`, `:max-parallel`, `:held` (tasks not to be restarted by themselves, with reasons), `:merged`, `:started`, `:finished`; with a feature branch also `:branch`, `:target`, `:landing` (`check`, `review` or `fix`), `:fix-task`, `:candidate`, the checked `:commit`, `:base` and `:head`, `:reviewed` and `:landed`; always replaced whole, in one transaction |
 
 ### 5.5 The rule: agents write, rules read
@@ -1890,6 +1890,27 @@ it outlives every story. The king's instructions and the tool's
 description say it may be called only when the user has asked for that
 push in the conversation, and that approval does not carry over to the
 next push. `M-x rat-kingdom-publish` is the user's own way in.
+
+**Built:** `publish` also pushes one tag (doc D-5946). A call gives
+exactly one of `branch` and `tag`. `rat-kingdom-git-publish-tag` checks
+the name with `git check-ref-format refs/tags/NAME` and refuses a name
+that starts with `-` or `+` or has a `:`. It reads the tag's object and
+its commit, and the remote's tag with `git ls-remote --tags`. If the
+remote has the tag at the same object, it pushes nothing and writes a
+receipt whose `:old` equals `:new`. If the remote has the tag at another
+object, it refuses: rk never moves or deletes a tag. The tag's commit
+must be on a branch of the remote. It lists the remote's heads with
+`git ls-remote --heads` and runs `git merge-base --is-ancestor` against
+each tip that exists locally. If no tip passes, it refuses, and says to
+fetch first if some tips are not in the local repository. This rule
+keeps a tag push from uploading commits that no branch publish sent.
+Then it runs `git push --no-follow-tags REMOTE OBJECT:refs/tags/NAME`,
+with the object id so that exactly what was checked is pushed. It never
+uses `--tags`, `--follow-tags`, `--mirror`, `+` or `--force`. A refusal
+changes nothing and writes no receipt. The receipt's identity is
+`refs/tags/NAME`, so it cannot clash with a branch receipt.
+`M-x rat-kingdom-publish-tag` is the user's own way in. The version check
+(R8) and `tag_create` are not built yet.
 
 ## 12. Guards
 
