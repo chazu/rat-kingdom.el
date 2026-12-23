@@ -30,7 +30,8 @@
 ;; and `story_diff'.  A consul (rat-kingdom-consul.el) has `write_doc'
 ;; and `read_doc'; its docs, like those of a run in any conversational
 ;; role, are approved when written, since the user asked for them, and
-;; belong to no story.
+;; belong to no story.  The user lists, reads, approves and forgets docs
+;; with M-x rat-kingdom-docs (rat-kingdom-docs.el).
 ;;
 ;; A pass verdict on a story approves its drafts, in the transaction
 ;; that moves the story on (`rat-kingdom-story-verdict-functions').
@@ -317,7 +318,25 @@ drafts, for the next worker to revise."
     (dolist (doc (rat-kingdom-doc-list space :repo (plist-get story :scope)
                                        :status "draft"
                                        :story (plist-get story :identity)))
-      (rat-kingdom-doc--replace space doc "engine" :status "approved"))))
+      (rat-kingdom-doc--approve-doc space doc "engine"))))
+
+(defun rat-kingdom-doc--approve-doc (space doc actor)
+  "Write the doc tuple DOC back to SPACE as approved, recorded by ACTOR.
+A pass verdict does this to each draft of its story.  Return the new
+tuple."
+  (rat-kingdom-doc--replace space doc actor :status "approved"))
+
+(defun rat-kingdom-doc-approve (space id &optional actor)
+  "Approve the draft doc ID of SPACE, as a pass on its story would.
+ACTOR is recorded as who approved it, by default \"user\".  Every
+later worker in its repository is told of it.  Return the new tuple.
+Signal an error if ID is not a live draft."
+  (let ((doc (or (rat-kingdom-doc-get space id)
+                 (error "There is no live doc %s" id))))
+    (unless (equal (rat-kingdom-doc--field doc :status) "draft")
+      (error "Doc %s is %s, not a draft" id
+             (rat-kingdom-doc--field doc :status)))
+    (rat-kingdom-doc--approve-doc space doc (or actor "user"))))
 
 (add-hook 'rat-kingdom-story-verdict-functions #'rat-kingdom-doc--approve)
 
