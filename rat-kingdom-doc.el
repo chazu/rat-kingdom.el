@@ -26,8 +26,10 @@
 ;; The researcher's tools are `write_doc', `read_doc', `note_fact',
 ;; `inbox', `block' and its own `finish', which needs a doc rather than
 ;; a commit.  A rat has `read_doc' too.  The king has `doc_list',
-;; `doc_show' and `doc_forget', and sees a story's docs in `story_show'
-;; and `story_diff'.  A consul (rat-kingdom-consul.el) has `write_doc'
+;; `doc_show', `docs_show' and `doc_forget', and sees a story's docs in
+;; `story_show' and `story_diff'.  `doc_show' also shows the doc to the
+;; user in the doc viewer, unless its `quiet' is true, and `docs_show'
+;; shows the user the list of docs.  A consul (rat-kingdom-consul.el) has `write_doc'
 ;; and `read_doc'; its docs, like those of a run in any conversational
 ;; role, are approved when written, since the user asked for them, and
 ;; belong to no story.  The user lists, reads, approves and forgets docs
@@ -530,6 +532,12 @@ because it has changes.")))
       (error "A doc's status is draft or approved, not %s" status))
     status))
 
+(defun rat-kingdom-doc--true-p (value)
+  "Return non-nil if VALUE, an argument from a tool call, means yes."
+  (and value
+       (not (member (downcase (string-trim (format "%s" value)))
+                    '("" "false" "no" "0" "nil" "off" ":false")))))
+
 (defun rat-kingdom-doc--when (doc)
   "Return when the doc tuple DOC was last written, as a local time."
   (rat-kingdom-fact--time (or (rat-kingdom-doc--field doc :updated)
@@ -564,12 +572,27 @@ their story approves them, and every worker is told of the approved ones."
                             (rat-kingdom-doc--when doc)))
                   docs "\n")))))
 
+(declare-function rat-kingdom-doc-show "rat-kingdom-docs" (id &optional space))
+(declare-function rat-kingdom-docs-show "rat-kingdom-docs"
+                  (&optional repo space))
+
 (rat-kingdom-king--deftool "doc_show"
-    "Show one doc in full: its text and its fields, and who wrote it."
-    '((:name "id" :type string :description "The doc's id, like D-1a2b."))
+    "Show one doc in full: its text and its fields, and who wrote it. It \
+also shows the doc to the user in Emacs, in the doc viewer. The viewer \
+takes the place of the buffer in the user's main window, and changes \
+nothing. Use it when the user asks to see a doc. To read a doc only for \
+yourself, give quiet true: then the user sees nothing."
+    '((:name "id" :type string :description "The doc's id, like D-1a2b.")
+      (:name "quiet" :type boolean :optional t
+       :description "If true, do not show the doc to the user. Use it when \
+you read a doc for yourself and the user did not ask to see it."))
   (let* ((id (rat-kingdom-doc--id (arg 'id)))
          (doc (or (rat-kingdom-doc-get space id)
-                  (error "There is no live doc %s; see doc_list" id))))
+                  (error "There is no live doc %s; see doc_list" id)))
+         (quiet (rat-kingdom-doc--true-p (arg 'quiet))))
+    (unless quiet
+      (require 'rat-kingdom-docs)
+      (rat-kingdom-doc-show id space))
     (format "%s in %s: %s\nStatus: %s\nTopic: %s\nStory: %s\nRun: %s\n\
 Written: %s\nRecorded by: %s\n\n%s"
             id (plist-get doc :scope) (rat-kingdom-doc--field doc :title)
@@ -580,6 +603,26 @@ Written: %s\nRecorded by: %s\n\n%s"
             (rat-kingdom-doc--when doc)
             (or (rat-kingdom-fact--actor space (plist-get doc :id)) "-")
             (rat-kingdom-doc--field doc :body))))
+
+(rat-kingdom-king--deftool "docs_show"
+    "Show the user the list of docs in Emacs, as M-x rat-kingdom-docs \
+does: id, repository, status, title, story and when each was written, \
+newest first. The list takes the place of the buffer in the user's main \
+window, and changes nothing. Use it when the user asks to see the docs. \
+To read the list yourself, use doc_list."
+    '((:name "repo" :type string :optional t
+       :description "Only this repository's docs. By default, the docs \
+of every repository."))
+  (let* ((repo (rat-kingdom-doc--text (arg 'repo)))
+         (_ (when (and repo (not (rat-kingdom-repo-get space repo)))
+              (error "No repository called %s is registered.  Nothing was \
+shown" repo)))
+         (count (length (rat-kingdom-doc-list space :repo repo))))
+    (require 'rat-kingdom-docs)
+    (rat-kingdom-docs-show repo space)
+    (format "Shown to the user: the list of docs of %s, with %d %s."
+            (or repo "all repositories") count
+            (if (eql count 1) "doc" "docs"))))
 
 (rat-kingdom-king--deftool "doc_forget"
     "Remove one doc, by its id, when it is wrong or no longer wanted. \
