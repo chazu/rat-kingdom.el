@@ -2014,9 +2014,17 @@ tag form, or `vX.Y.Z` if the repository has no tags.
   `git push` rules, `Bash(gh pr merge:*)`, `Bash(gh * pr merge:*)` and
   `Bash(gh api *merge*)` with `Bash(gh api *Merge*)`. In layer 3 it is
   refused a `gh` command only if it is `pr merge` or an `api` call with
-  "merge" in an argument. Layer 1 is the same as for every agent, and
-  pushes still go only through `publish`. Its instructions allow a
-  GitHub write only when the user asked for it, and no push through `gh`.
+  "merge" in an argument. Layer 3 also refuses it a `gh` command that
+  can make a ref (`rat-kingdom-agent-shell--gh-makes-refs-p`):
+  `release create` (or `release new`) without `--verify-tag`, which
+  makes the tag on GitHub if it does not exist, and an `api` call with
+  "git/refs" or "git/tags" in an argument. Layer 2 cannot express
+  "without a flag", so it does not refuse these. Layer 1 is the same as
+  for every agent, and pushes still go only through `publish`. Its
+  instructions allow a GitHub write only when the user asked for it,
+  and no push through `gh`. They allow a GitHub release only after
+  `publish` of its tag, and only with `gh release create TAG
+  --verify-tag` (doc D-5946).
 
   rk2's session-only pre-push hook is not used: `--no-verify` skips it.
 

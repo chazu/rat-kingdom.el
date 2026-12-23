@@ -168,7 +168,8 @@ merge: merging is denied. Every write publishes something, so make one only \
 when the user has asked for it in this conversation, and only the write \
 they asked for, as with pushes. Never use gh to push commits or create refs \
 (gh api git/refs, gh repo sync and the like): pushing goes only through \
-`publish`.
+`publish`. Make a GitHub release only after `publish` of its tag, and only \
+with gh release create TAG --verify-tag.
 - When you explain a concept, walk through implementation details, or lay \
 out a plan to the user, such as an architecture, a design, how code works, a \
 sequence of changes, a plan with steps or dependencies, or a trade-off, also \
