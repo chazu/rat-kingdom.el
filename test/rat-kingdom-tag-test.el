@@ -3,7 +3,7 @@
 ;;; Commentary:
 
 ;; Batch tests for `rat-kingdom-git-publish-tag' and the tag argument
-;; of the king's `publish' (doc D-5946, tests 2 to 6, 10 and 12).
+;; of the king's `publish' (doc D-5946, tests 2 to 10 and 12).
 ;; Pushes go to a disposable bare repository in a temporary directory,
 ;; with a real Git.
 
@@ -64,7 +64,8 @@ as it was."
       (should-not (plist-get payload :branch))
       (should (equal (rat-kingdom-git-publish-describe receipt)
                      (format "Pushed tag v0.1.0 of demo to origin (%s): new \
-annotated tag at %s."
+annotated tag at %s. No version file was found, so the version was not \
+checked."
                              remote (substring commit 0 12)))))))
 
 (ert-deftest rat-kingdom-tag-test-lightweight ()
@@ -226,6 +227,245 @@ forced"
                                   :key (lambda (tool) (plist-get tool :name))
                                   :test #'equal)
                          :description))))))
+
+;;;; Version check (R8)
+
+(defun rat-kingdom-tag-test--tag (space path tag)
+  "Make the annotated tag TAG at main of PATH, publish main, return a thunk.
+The thunk publishes TAG of the repository demo in SPACE."
+  (rat-kingdom-git-publish space "demo" "main")
+  (rat-kingdom-git path "tag" "-f" "-a" "-m" tag tag "main")
+  (lambda () (rat-kingdom-git-publish-tag space "demo" tag)))
+
+(ert-deftest rat-kingdom-tag-test-version-name ()
+  (should (equal (rat-kingdom-git-version-name "v0.2.0") "0.2.0"))
+  (should (equal (rat-kingdom-git-version-name "0.2") "0.2"))
+  (should (equal (rat-kingdom-git-version-name "v1.2.3-rc.1+build.5")
+                 "1.2.3-rc.1+build.5"))
+  (dolist (name '("before-refactor" "v1" "vv1.2" "v1.2.3.4" "release-1.2"
+                  "v1.x" "" nil))
+    (should-not (rat-kingdom-git-version-name name))))
+
+(ert-deftest rat-kingdom-tag-test-version-el ()
+  ;; Test 7 (R8): an Emacs Lisp header at the commit.
+  (rat-kingdom-push-guard-test-with-remote (space path remote)
+    (rat-kingdom-story-test--commit
+     path "demo.el"
+     ";;; demo.el --- Demo -*- lexical-binding: t; -*-\n\n;; Version: 0.1.0\n"
+     "Add demo.el")
+    (let ((commit (rat-kingdom-git-rev path "main")))
+      (should (equal (rat-kingdom-git-versions-at path commit)
+                     '(("demo.el" . "0.1.0"))))
+      ;; A tag with another version is refused.
+      (rat-kingdom-tag-test--refused
+       space remote "v0.2.0"
+       (format "\\`Tag v0\\.2\\.0 of demo says 0\\.2\\.0, but demo\\.el at %s \
+says 0\\.1\\.0\\'"
+               (substring commit 0 12))
+       (rat-kingdom-tag-test--tag space path "v0.2.0"))
+      ;; 0.1 does not match 0.1.0.
+      (rat-kingdom-tag-test--refused
+       space remote "v0.1" "demo\\.el at [0-9a-f]+ says 0\\.1\\.0"
+       (rat-kingdom-tag-test--tag space path "v0.1"))
+      ;; The working tree does not count: only the file at the commit.
+      (with-temp-file (expand-file-name "demo.el" path)
+        (insert ";;; demo.el --- Demo\n\n;; Version: 0.2.0\n"))
+      (rat-kingdom-tag-test--refused
+       space remote "v0.2.0" "says 0\\.1\\.0"
+       (lambda () (rat-kingdom-git-publish-tag space "demo" "v0.2.0")))
+      (let* ((receipt (funcall (rat-kingdom-tag-test--tag space path "v0.1.0")))
+             (payload (plist-get receipt :payload)))
+        (should (rat-kingdom-tag-test--remote-tag remote "v0.1.0"))
+        (should (equal (plist-get payload :version) "0.1.0"))
+        (should (equal (plist-get payload :version-files) '("demo.el")))
+        (should (string-suffix-p
+                 (format "new annotated tag at %s. Version 0.1.0 in demo.el \
+matches." (substring commit 0 12))
+                 (rat-kingdom-git-publish-describe receipt)))))))
+
+(ert-deftest rat-kingdom-tag-test-version-headers ()
+  ;; Package-Version comes before Version, and only the first 40 lines count.
+  (rat-kingdom-push-guard-test-with-remote (_space path _remote)
+    (rat-kingdom-story-test--commit
+     path "a.el" ";;; a.el\n;; Version: 1.0\n;; Package-Version: 1.0.1\n" "a")
+    (rat-kingdom-story-test--commit
+     path "b.el" (concat ";;; b.el\n" (make-string 45 ?\n) ";; Version: 9.9\n")
+     "b")
+    (rat-kingdom-story-test--commit path "c.txt" ";; Version: 7.7\n" "c")
+    (should (equal (rat-kingdom-git-versions-at
+                    path (rat-kingdom-git-rev path "main"))
+                   '(("a.el" . "1.0.1"))))))
+
+(ert-deftest rat-kingdom-tag-test-version-none ()
+  ;; Test 8: no version file, and a tag that is not a version name.
+  (rat-kingdom-push-guard-test-with-remote (space path remote)
+    (let ((receipt (funcall (rat-kingdom-tag-test--tag space path "v1.0.0"))))
+      (should-not (plist-get (plist-get receipt :payload) :version))
+      (should (string-suffix-p
+               "No version file was found, so the version was not checked."
+               (rat-kingdom-git-publish-describe receipt))))
+    (rat-kingdom-story-test--commit
+     path "demo.el" ";;; demo.el\n;; Version: 0.1.0\n" "Add demo.el")
+    (let ((receipt (funcall (rat-kingdom-tag-test--tag space path
+                                                       "before-refactor"))))
+      (should (rat-kingdom-tag-test--remote-tag remote "before-refactor"))
+      (should-not (plist-get (plist-get receipt :payload) :version))
+      (should (string-suffix-p
+               "new annotated tag at %s."
+               (replace-regexp-in-string
+                "[0-9a-f]\\{12\\}\\.\\'" "%s."
+                (rat-kingdom-git-publish-describe receipt)))))
+    (should-not (rat-kingdom-git-version-check
+                 path (rat-kingdom-git-rev path "main") "before-refactor"))))
+
+(ert-deftest rat-kingdom-tag-test-version-pkg-el ()
+  ;; Test 9: NAME-pkg.el gives the version of its define-package.
+  (rat-kingdom-push-guard-test-with-remote (space path remote)
+    (rat-kingdom-story-test--commit
+     path "demo-pkg.el"
+     ";;; -*- no-byte-compile: t -*-\n(define-package \"demo\" \"0.3.0\" \
+\"Demo\" '((emacs \"29.1\")))\n"
+     "Add demo-pkg.el")
+    (should (equal (rat-kingdom-git-versions-at
+                    path (rat-kingdom-git-rev path "main"))
+                   '(("demo-pkg.el" . "0.3.0"))))
+    (rat-kingdom-tag-test--refused
+     space remote "v0.3.1" "demo-pkg\\.el at [0-9a-f]+ says 0\\.3\\.0"
+     (rat-kingdom-tag-test--tag space path "v0.3.1"))
+    (funcall (rat-kingdom-tag-test--tag space path "v0.3.0"))
+    (should (rat-kingdom-tag-test--remote-tag remote "v0.3.0"))))
+
+(ert-deftest rat-kingdom-tag-test-version-package-json ()
+  ;; Test 9: package.json gives its top-level version only.
+  (rat-kingdom-push-guard-test-with-remote (space path remote)
+    (rat-kingdom-story-test--commit
+     path "package.json"
+     "{\"name\": \"demo\",\n \"dependencies\": {\"x\": {\"version\": \"9.9.9\"}},\n \
+\"version\": \"1.2.0\"}\n"
+     "Add package.json")
+    (should (equal (rat-kingdom-git-versions-at
+                    path (rat-kingdom-git-rev path "main"))
+                   '(("package.json" . "1.2.0"))))
+    (rat-kingdom-tag-test--refused
+     space remote "v1.2.1" "package\\.json at [0-9a-f]+ says 1\\.2\\.0"
+     (rat-kingdom-tag-test--tag space path "v1.2.1"))
+    (should (string-suffix-p
+             "Version 1.2.0 in package.json matches."
+             (rat-kingdom-git-publish-describe
+              (funcall (rat-kingdom-tag-test--tag space path "v1.2.0")))))))
+
+(ert-deftest rat-kingdom-tag-test-version-cargo ()
+  ;; Test 9: Cargo.toml gives the version of [package] or [workspace.package].
+  (rat-kingdom-push-guard-test-with-remote (space path remote)
+    (rat-kingdom-story-test--commit
+     path "Cargo.toml"
+     "[workspace]\nversion = \"8.8.8\"\n\n[package]\nname = \"demo\"\n\
+version = \"0.4.0\" # the release\n\n[dependencies]\nx = { version = \"1\" }\n\
+\n[[bin]]\nversion = \"7.7.7\"\n"
+     "Add Cargo.toml")
+    (should (equal (rat-kingdom-git-versions-at
+                    path (rat-kingdom-git-rev path "main"))
+                   '(("Cargo.toml" . "0.4.0"))))
+    (rat-kingdom-story-test--commit
+     path "Cargo.toml"
+     "[workspace.package]\nversion = '0.5.0'\n\n[package]\nname = \"demo\"\n\
+version.workspace = true\n"
+     "Use the workspace version")
+    (should (equal (rat-kingdom-git-versions-at
+                    path (rat-kingdom-git-rev path "main"))
+                   '(("Cargo.toml" . "0.5.0"))))
+    (rat-kingdom-tag-test--refused
+     space remote "v0.4.0" "Cargo\\.toml at [0-9a-f]+ says 0\\.5\\.0"
+     (rat-kingdom-tag-test--tag space path "v0.4.0"))))
+
+(ert-deftest rat-kingdom-tag-test-version-pyproject ()
+  ;; Test 9: pyproject.toml gives the version of [project], unless dynamic.
+  (rat-kingdom-push-guard-test-with-remote (space path remote)
+    (rat-kingdom-story-test--commit
+     path "pyproject.toml"
+     "[build-system]\nrequires = [\"hatchling\"]\n\n[project]\nname = \"demo\"\n\
+version = \"2.0.0\"\n\n[tool.x]\nversion = \"3\"\n"
+     "Add pyproject.toml")
+    (should (equal (rat-kingdom-git-versions-at
+                    path (rat-kingdom-git-rev path "main"))
+                   '(("pyproject.toml" . "2.0.0"))))
+    (rat-kingdom-story-test--commit
+     path "pyproject.toml"
+     "[project]\nname = \"demo\"\ndynamic = [\n  \"readme\",\n  \"version\",\n]\n\
+\n[tool.hatch.version]\npath = \"demo/__init__.py\"\n"
+     "Make the version dynamic")
+    (should-not (rat-kingdom-git-versions-at
+                 path (rat-kingdom-git-rev path "main")))
+    (funcall (rat-kingdom-tag-test--tag space path "v9.0.0"))
+    (should (rat-kingdom-tag-test--remote-tag remote "v9.0.0"))))
+
+(ert-deftest rat-kingdom-tag-test-version-several ()
+  ;; Every file that disagrees is named.  Files below the top are not read.
+  (rat-kingdom-push-guard-test-with-remote (space path remote)
+    (make-directory (expand-file-name "lisp" path))
+    (rat-kingdom-story-test--commit
+     path "lisp/inner.el" ";;; inner.el\n;; Version: 5.0.0\n" "Inner")
+    (rat-kingdom-story-test--commit
+     path "demo.el" ";;; demo.el\n;; Version: 0.6.0\n" "Lisp")
+    (rat-kingdom-story-test--commit
+     path "package.json" "{\"version\": \"0.7.0\"}" "JSON")
+    (rat-kingdom-story-test--commit
+     path "demo-pkg.el" "(define-package \"demo\" \"0.6.0\")" "Pkg")
+    (rat-kingdom-tag-test--refused
+     space remote "v0.6.0"
+     "says 0\\.6\\.0, but package\\.json at [0-9a-f]+ says 0\\.7\\.0\\'"
+     (rat-kingdom-tag-test--tag space path "v0.6.0"))
+    (rat-kingdom-tag-test--refused
+     space remote "v0.8.0"
+     "but demo-pkg\\.el at [0-9a-f]+ says 0\\.6\\.0, demo\\.el at [0-9a-f]+ \
+says 0\\.6\\.0 and package\\.json at [0-9a-f]+ says 0\\.7\\.0\\'"
+     (rat-kingdom-tag-test--tag space path "v0.8.0"))
+    (rat-kingdom-story-test--commit
+     path "package.json" "{\"version\": \"0.6.0\"}" "JSON")
+    (should (string-suffix-p
+             "Version 0.6.0 in demo-pkg.el, demo.el and package.json matches."
+             (rat-kingdom-git-publish-describe
+              (funcall (rat-kingdom-tag-test--tag space path "v0.6.0")))))))
+
+(ert-deftest rat-kingdom-tag-test-version-go ()
+  ;; Test 9: go.mod gives no version, but a Go version tag starts with v.
+  (rat-kingdom-push-guard-test-with-remote (space path remote)
+    (rat-kingdom-story-test--commit
+     path "go.mod" "module example.com/demo\n\ngo 1.22\n" "Add go.mod")
+    (should-not (rat-kingdom-git-versions-at
+                 path (rat-kingdom-git-rev path "main")))
+    (rat-kingdom-tag-test--refused
+     space remote "1.0.0" "Go module in go\\.mod .*must start with v\\'"
+     (rat-kingdom-tag-test--tag space path "1.0.0"))
+    (rat-kingdom-tag-test--refused
+     space remote "v2.0.0" "module path example\\.com/demo .*does not end in /v2"
+     (rat-kingdom-tag-test--tag space path "v2.0.0"))
+    (should (string-suffix-p
+             "No version file was found, so the version was not checked."
+             (rat-kingdom-git-publish-describe
+              (funcall (rat-kingdom-tag-test--tag space path "v1.0.0")))))
+    (rat-kingdom-story-test--commit
+     path "go.mod" "module example.com/demo/v2\n\ngo 1.22\n" "v2")
+    (funcall (rat-kingdom-tag-test--tag space path "v2.0.0"))
+    (should (rat-kingdom-tag-test--remote-tag remote "v2.0.0"))))
+
+(ert-deftest rat-kingdom-tag-test-version-king ()
+  ;; The king's publish gives the version text, and R8 as an error.
+  (rat-kingdom-push-guard-test-with-remote (space path _remote)
+    (rat-kingdom-king-test--start space)
+    (rat-kingdom-story-test--commit
+     path "demo.el" ";;; demo.el\n;; Version: 0.1.0\n" "Add demo.el")
+    (rat-kingdom-king-test--ok "publish" '(repo . "demo") '(branch . "main"))
+    (rat-kingdom-git path "tag" "-a" "-m" "x" "v0.2.0" "main")
+    (rat-kingdom-git path "tag" "-a" "-m" "x" "v0.1.0" "main")
+    (let ((answer (rat-kingdom-king-test--call "publish" '(repo . "demo")
+                                               '(tag . "v0.2.0"))))
+      (should (cdr answer))
+      (should (string-search "but demo.el at" (car answer))))
+    (should (string-search
+             "Version 0.1.0 in demo.el matches."
+             (rat-kingdom-king-test--ok "publish" '(repo . "demo")
+                                        '(tag . "v0.1.0"))))))
 
 (provide 'rat-kingdom-tag-test)
 ;;; rat-kingdom-tag-test.el ends here
