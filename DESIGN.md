@@ -589,6 +589,7 @@ doc to the archive (`rat-kingdom-space-archive`, reason `forget`) rather
 than retracting it, so `query` with `archived` still finds it and its id
 is never reused. The user lists, reads, approves and forgets docs with
 `M-x rat-kingdom-docs` and `M-x rat-kingdom-doc-open` (`rat-kingdom-docs.el`).
+The king shows them a doc with `doc_show` and the list with `docs_show`.
 
 - **The `research` workflow** is built in:
 
@@ -1341,7 +1342,7 @@ go, and it lets a role be denied built-in tools as well.
 
 | Role | Lifetime | Tools |
 |---|---|---|
-| king | long-lived, global, no worktree | built: `status` (with the tracker tasks available, each with its epic and agent), `repo_add`, `repo_sync`, `workflow_list`, `story_start` (optionally from a `task`, with an `agent` and a `model`; a task's `rk-agent:` and `rk-workflow:` labels are the defaults), `story_show`, `story_diff`, `story_move`, `story_cancel`, `verdict`, `publish`, `query`, `fact_forget`, `task_create`, `epic_create`, `epic_propose` (the epic plan surface, 14.1), `epic_start` (optionally with a `feature_branch`, and a `foreman`), `epic_pause`, `epic_resume`, `epic_cancel`, `epic_retry`, `epic_show`, `epic_diff`, `epic_verdict` (section 10), `tell`, `foreman_start`, `foreman_stop`, `consul_start`, `naur_start`, `consul_dismiss` (any conversational run), `config_show` and `config_set` (7.3), `doc_list`, `doc_show` and `doc_forget` (7.1), `story_signal` (7.1), `issue_show` (the issue inspector, 14.1), `ledger_show` (the epic ledger, 14.1), `compact_self` (below); `story_start` also takes a rarely needed `target`; built (step 8): `mixins` and `git` on `repo_add` |
+| king | long-lived, global, no worktree | built: `status` (with the tracker tasks available, each with its epic and agent), `repo_add`, `repo_sync`, `workflow_list`, `story_start` (optionally from a `task`, with an `agent` and a `model`; a task's `rk-agent:` and `rk-workflow:` labels are the defaults), `story_show`, `story_diff`, `story_move`, `story_cancel`, `verdict`, `publish`, `query`, `fact_forget`, `task_create`, `epic_create`, `epic_propose` (the epic plan surface, 14.1), `epic_start` (optionally with a `feature_branch`, and a `foreman`), `epic_pause`, `epic_resume`, `epic_cancel`, `epic_retry`, `epic_show`, `epic_diff`, `epic_verdict` (section 10), `tell`, `foreman_start`, `foreman_stop`, `consul_start`, `naur_start`, `consul_dismiss` (any conversational run), `config_show` and `config_set` (7.3), `doc_list`, `doc_show`, `docs_show` and `doc_forget` (7.1), `story_signal` (7.1), `issue_show` (the issue inspector, 14.1), `ledger_show` (the epic ledger, 14.1), `compact_self` (below); `story_start` also takes a rarely needed `target`; built (step 8): `mixins` and `git` on `repo_add` |
 | rat (worker) | one task | built: `finish`, `block`, `note_fact`, `inbox`, `read_doc` |
 | researcher | one task | built: `write_doc`, `read_doc`, `note_fact`, `inbox`, `block`, `finish` |
 | consul | one repository, until the user dismisses it | built: `write_doc` (its docs are approved at once), `read_doc`, `note_fact` |
@@ -1514,8 +1515,16 @@ and `git` arguments (7.3), are in `rat-kingdom-king.el`.
 - `doc_list` (king): `repo`, optionally `status` (`draft` or `approved`).
   One line per doc, newest first: id, status, title, topic, the story
   that last wrote it, and when.
-- `doc_show` (king): `id`. The doc in full, with its payload's fields and
-  who wrote it, from the operations log.
+- `doc_show` (king): `id`, optionally `quiet` (boolean). The doc in
+  full, with its payload's fields and who wrote it, from the operations
+  log. Unless `quiet` is true, it also shows the doc to the user in the
+  doc viewer (`rat-kingdom-doc-show`). The viewer takes the place of the
+  buffer in the main window, as the issue inspector does
+  (`rat-kingdom-docs-display-action`), and Emacs does not select its
+  window. An unknown id is an error, and nothing is shown.
+- `docs_show` (king): optionally `repo`. It shows the user the list of
+  docs, as `M-x rat-kingdom-docs` does, in the main window
+  (`rat-kingdom-docs-show`), and answers with the number of docs.
 - `doc_forget` (king): `id`. It retracts one `doc`, as `fact_forget`
   retracts a fact, and refuses any other tuple.
 - `story_signal` (king): `story` and `name`. It writes a linear `signal`
@@ -2336,7 +2345,8 @@ wait longer for review than for implementation.
      (`rat-kingdom-workflow.el`, `rat-kingdom-config.el`);
    - the `research` workflow, the `researcher` role, `doc` tuples, docs in
      every worker's brief, `write_doc` and `read_doc`, and the king's
-     `doc_list`, `doc_show` and `doc_forget` (`rat-kingdom-doc.el`), and
+     `doc_list`, `doc_show`, `docs_show` and `doc_forget`
+     (`rat-kingdom-doc.el`), and
      `story_signal` (`rat-kingdom-king.el`);
    - git options: the `:git` key with `:branch` and `:integrate` (`merge`,
      `rebase`, `squash`), for stories and for an epic's landing

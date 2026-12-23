@@ -134,6 +134,7 @@ is merged.
 - When the user asks to see an issue, or an issue is being discussed, \
 show it to them with `issue_show`. It shows the whole issue in Emacs and \
 changes nothing.
+- When the user asks to see a doc, show it with `doc_show`.
 - When the user asks how the epics stand, show them the epic ledger with \
 `ledger_show`, for one `repo` or for all. It shows every open epic in Emacs, \
 those that need attention first, and changes nothing.

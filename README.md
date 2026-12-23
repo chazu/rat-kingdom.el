@@ -1064,6 +1064,14 @@ again and `l` shows the list.
 every later worker in the repository is told of it. `k` does what the
 king's `doc_forget` does: the doc moves to the archive.
 
+The king can also show you a doc: ask it to. Its tool `doc_show` takes an
+`id`, opens the doc buffer for you and gives the king the doc's text. Its
+tool `docs_show` opens the list, for one `repo` or for all. Both take the
+place of the buffer in the main window, as `issue_show` does, and change
+nothing. If the king's window is a side window or a dedicated one, it
+keeps its window. With `quiet` true, `doc_show` reads the doc for the
+king only and shows you nothing.
+
 ### Workflows
 
 A workflow is data: places, and the step taken from each.
@@ -1156,7 +1164,8 @@ repository is told the approved docs' titles and reads one with
 ```
 
 The king reads docs with `doc_list` and `doc_show`, and removes a wrong
-one with `doc_forget`.
+one with `doc_forget`. `doc_show` also shows the doc to you, unless the
+king gives `quiet` true, and `docs_show` shows you the list of docs.
 
 The `:git` configuration key says how stories' branches are named and
 how their work lands. `:branch` is the format of a new story's branch

@@ -34,6 +34,12 @@
 ;; headings.  In that buffer q quits, g reads the doc again and l shows
 ;; the list.
 ;;
+;; The king's `doc_show' shows a doc in that buffer for the user
+;; (`rat-kingdom-doc-show'), and its `docs_show' shows the list
+;; (`rat-kingdom-docs-show').  For the king, the buffer takes the place
+;; of the buffer in the main window, as the issue inspector does, and
+;; Emacs does not select its window.
+;;
 ;; Both buffers read the space again after each change this Emacs makes
 ;; to its docs.
 
@@ -60,6 +66,52 @@
 
 (defvar-local rat-kingdom-docs--id nil
   "The id of the doc this buffer shows.")
+
+;;;; The main window
+
+(defun rat-kingdom-docs--usable-window-p (window)
+  "Return non-nil if WINDOW may be given a doc buffer in place of its buffer."
+  (and (window-live-p window)
+       (not (window-minibuffer-p window))
+       (not (window-dedicated-p window))
+       (not (window-parameter window 'window-side))))
+
+(defun rat-kingdom-docs--display-in-main-window (buffer alist)
+  "Show BUFFER in the main frame's selected window, as ALIST says.
+Return the window, or nil if that window cannot take it."
+  (let* ((frame (selected-frame))
+         (frame (or (frame-parameter frame 'parent-frame) frame))
+         (window (frame-selected-window frame)))
+    (when (rat-kingdom-docs--usable-window-p window)
+      (window--display-buffer buffer window 'reuse alist))))
+
+(defun rat-kingdom-docs--display-in-largest-window (buffer alist)
+  "Show BUFFER in the largest usable window of the selected frame.
+ALIST is the action alist.  A window that already shows BUFFER comes
+first.  Return the window, or nil if no window can take BUFFER."
+  (let* ((windows (seq-filter #'rat-kingdom-docs--usable-window-p
+                              (window-list nil 'no-minibuffer)))
+         (window (or (seq-find (lambda (window)
+                                 (eq (window-buffer window) buffer))
+                               windows)
+                     (car (sort windows
+                                (lambda (a b)
+                                  (> (* (window-total-width a)
+                                        (window-total-height a))
+                                     (* (window-total-width b)
+                                        (window-total-height b)))))))))
+    (when window
+      (window--display-buffer buffer window 'reuse alist))))
+
+(defconst rat-kingdom-docs-display-action
+  '((rat-kingdom-docs--display-in-main-window
+     rat-kingdom-docs--display-in-largest-window))
+  "The `display-buffer' action that shows a doc buffer for the king.
+The buffer takes the place of the buffer in the main frame's selected
+window.  If that window is a side window, dedicated or the minibuffer,
+the largest other usable window takes it.  The king's shell is often
+in a side window or a dedicated one, so it keeps its window.  The issue
+inspector and the epic ledger choose their window the same way.")
 
 ;;;; The list
 
@@ -243,6 +295,16 @@ argument asks for the repository."
       (tabulated-list-print t))
     (pop-to-buffer buffer)))
 
+(defun rat-kingdom-docs-show (&optional repo space)
+  "Show the list of the docs in SPACE in the main window, for the user.
+With REPO, list only that repository's docs.  The list takes the place
+of the buffer in the main window (`rat-kingdom-docs-display-action'),
+and Emacs does not select its window.  Return the buffer."
+  (let ((buffer (save-window-excursion
+                  (rat-kingdom-docs repo space))))
+    (display-buffer buffer rat-kingdom-docs-display-action)
+    buffer))
+
 ;;;; One doc
 
 (defun rat-kingdom-docs--header-line (label value)
@@ -393,6 +455,18 @@ Signal a user error if ID is not a live doc."
             rat-kingdom-docs--id id)
       (rat-kingdom-docs--draw))
     (pop-to-buffer buffer)
+    buffer))
+
+(defun rat-kingdom-doc-show (id &optional space)
+  "Show the doc ID of SPACE in the main window, for the user.
+SPACE is by default the space rat-kingdom works in.  The doc's buffer
+is the one `rat-kingdom-doc-open' makes.  It takes the place of the
+buffer in the main window (`rat-kingdom-docs-display-action'), and
+Emacs does not select its window.  Signal a user error if ID is not a
+live doc.  Return the buffer."
+  (let ((buffer (save-window-excursion
+                  (rat-kingdom-doc-open id space))))
+    (display-buffer buffer rat-kingdom-docs-display-action)
     buffer))
 
 ;;;; Reading again after a change

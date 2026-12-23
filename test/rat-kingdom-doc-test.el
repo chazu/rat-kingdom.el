@@ -13,6 +13,7 @@
 (require 'rat-kingdom-test-helper)
 (require 'rat-kingdom)
 (require 'rat-kingdom-doc)
+(require 'rat-kingdom-docs)
 (require 'rat-kingdom-story-test)
 (require 'rat-kingdom-king-test)
 (require 'rat-kingdom-task-test)
@@ -467,7 +468,10 @@ Text." first))))
     (let ((names (rat-kingdom-mcp-tool-names 'king)))
       (dolist (name '("doc_list" "doc_show" "doc_forget"))
         (should (member name names))
-        (should (string-search name (rat-kingdom-king-instructions)))))
+        (should (string-search name (rat-kingdom-king-instructions))))
+      (should (member "docs_show" names)))
+    (should (string-search "When the user asks to see a doc, show it with \
+`doc_show`." (rat-kingdom-king-instructions)))
     (should (string-search "research" (rat-kingdom-king-instructions)))
     (let ((draft (rat-kingdom-doc-test--put space "demo" "Draft one" "draft"
                                             "notes" "S-3"))
@@ -488,15 +492,17 @@ Text." first))))
       (should (cdr (rat-kingdom-doc-test--king "doc_list" '(repo . "demo")
                                                '(status . "final"))))
       (should (cdr (rat-kingdom-doc-test--king "doc_list" '(repo . "nowhere"))))
-      ;; doc_show, in full.
+      ;; doc_show, in full.  Here it is quiet; the next test shows docs.
       (let ((shown (car (rat-kingdom-doc-test--king "doc_show"
-                                                    (cons 'id draft)))))
+                                                    (cons 'id draft)
+                                                    '(quiet . t)))))
         (should (string-prefix-p (format "%s in demo: Draft one\nStatus: draft\n\
 Topic: notes\nStory: S-3\nRun: S-9.1\n" draft)
                                  shown))
         (should (string-search "Recorded by: S-9.1" shown))
         (should (string-suffix-p "\n\nText." shown)))
-      (should (cdr (rat-kingdom-doc-test--king "doc_show" '(id . "D-0000"))))
+      (should (cdr (rat-kingdom-doc-test--king "doc_show" '(id . "D-0000")
+                                               '(quiet . t))))
       ;; doc_forget archives it, and refuses anything else.
       (let ((answer (rat-kingdom-doc-test--king "doc_forget"
                                                 (cons 'id approved))))
@@ -525,6 +531,121 @@ Topic: notes\nStory: S-3\nRun: S-9.1\n" draft)
     (should (equal (car (rat-kingdom-doc-test--king "doc_list" '(repo . "demo")
                                                     '(status . "approved")))
                    "demo has no approved docs."))))
+
+(defmacro rat-kingdom-doc-test-with-viewer (vars &rest body)
+  "Run BODY as `rat-kingdom-doc-test-with-repo' does, with VARS.
+Keep the window configuration, and kill the doc buffers after."
+  (declare (indent 1) (debug t))
+  `(rat-kingdom-doc-test-with-repo ,vars
+     (unwind-protect
+         (save-window-excursion ,@body)
+       (dolist (buffer (rat-kingdom-docs--buffers))
+         (kill-buffer buffer)))))
+
+(ert-deftest rat-kingdom-doc-test-doc-show-shows-the-doc ()
+  (rat-kingdom-doc-test-with-viewer (space path)
+    (ignore path)
+    (let* ((id (rat-kingdom-doc-test--put space "demo" "Shown one" "draft"
+                                          "notes"))
+           (name (format "*rat-kingdom doc %s*" id))
+           (before (selected-window))
+           (answer (rat-kingdom-doc-test--king "doc_show" (cons 'id id))))
+      ;; It returns the full text to the king, as a quiet call does.
+      (should-not (cdr answer))
+      (should (equal (car answer)
+                     (car (rat-kingdom-doc-test--king "doc_show" (cons 'id id)
+                                                      '(quiet . t)))))
+      (should (string-prefix-p (format "%s in demo: Shown one\n" id)
+                               (car answer)))
+      (should (string-suffix-p "\n\nText." (car answer)))
+      ;; It took the place of the selected window's buffer.
+      (should (eq (selected-window) before))
+      (should (equal (buffer-name (window-buffer before)) name))
+      (with-current-buffer name
+        (should rat-kingdom-doc-view-mode)
+        (should (equal rat-kingdom-docs--id id))
+        (should (eq rat-kingdom-docs--space space))
+        (should (string-search "Shown one" (buffer-string)))
+        (should (string-search "Text." (buffer-string)))))))
+
+(ert-deftest rat-kingdom-doc-test-doc-show-keeps-the-kings-window ()
+  (rat-kingdom-doc-test-with-viewer (space path)
+    (ignore path)
+    (delete-other-windows)
+    (let* ((id (rat-kingdom-doc-test--put space "demo" "Shown one" "draft"))
+           (main (selected-window))
+           (shell (get-buffer-create " *rat-kingdom-doc-test king*"))
+           (side (display-buffer-in-side-window
+                  shell '((side . right) (window-width . 0.3)))))
+      (unwind-protect
+          (progn
+            ;; The user types to the king in a side window.
+            (select-window side)
+            (should-not (cdr (rat-kingdom-doc-test--king "doc_show"
+                                                         (cons 'id id))))
+            (should (eq (selected-window) side))
+            (should (eq (window-buffer side) shell))
+            (should (equal (buffer-name (window-buffer main))
+                           (format "*rat-kingdom doc %s*" id))))
+        (kill-buffer shell)))))
+
+(ert-deftest rat-kingdom-doc-test-doc-show-quiet-and-unknown ()
+  (rat-kingdom-doc-test-with-viewer (space path)
+    (ignore path)
+    (let* ((id (rat-kingdom-doc-test--put space "demo" "Hidden one" "draft"))
+           (before (window-buffer (selected-window))))
+      ;; Quiet reads the doc and shows the user nothing.
+      (let ((answer (rat-kingdom-doc-test--king "doc_show" (cons 'id id)
+                                                '(quiet . t))))
+        (should-not (cdr answer))
+        (should (string-suffix-p "\n\nText." (car answer))))
+      (should-not (get-buffer (format "*rat-kingdom doc %s*" id)))
+      (should (eq (window-buffer (selected-window)) before))
+      ;; A false quiet shows it.
+      (should-not (cdr (rat-kingdom-doc-test--king "doc_show" (cons 'id id)
+                                                   '(quiet . :false))))
+      (should (get-buffer (format "*rat-kingdom doc %s*" id))))
+    ;; An unknown id gives the same error as before, and shows nothing.
+    (let ((buffer (window-buffer (selected-window))))
+      (dolist (quiet '(nil t))
+        (let ((answer (apply #'rat-kingdom-doc-test--king "doc_show"
+                             '(id . "D-0000")
+                             (and quiet (list '(quiet . t))))))
+          (should (cdr answer))
+          (should (string-search "There is no live doc D-0000; see doc_list"
+                                 (car answer)))))
+      (should-not (get-buffer "*rat-kingdom doc D-0000*"))
+      (should (eq (window-buffer (selected-window)) buffer)))))
+
+(ert-deftest rat-kingdom-doc-test-docs-show-shows-the-list ()
+  (rat-kingdom-doc-test-with-viewer (space path)
+    (ignore path)
+    (should (member "docs_show" (rat-kingdom-mcp-tool-names 'king)))
+    (rat-kingdom-doc-test--put space "demo" "One" "draft")
+    (rat-kingdom-doc-test--put space "demo" "Two" "approved")
+    (let* ((before (selected-window))
+           (answer (rat-kingdom-doc-test--king "docs_show")))
+      (should-not (cdr answer))
+      (should (equal (car answer)
+                     "Shown to the user: the list of docs of all \
+repositories, with 2 docs."))
+      (should (eq (selected-window) before))
+      (should (equal (buffer-name (window-buffer before)) "*rat-kingdom-docs*"))
+      (with-current-buffer "*rat-kingdom-docs*"
+        (should (derived-mode-p 'rat-kingdom-docs-mode))
+        (should (eq rat-kingdom-docs--space space))
+        (should (equal (length tabulated-list-entries) 2))))
+    (let ((answer (rat-kingdom-doc-test--king "docs_show" '(repo . "demo"))))
+      (should-not (cdr answer))
+      (should (equal (car answer)
+                     "Shown to the user: the list of docs of demo, with 2 \
+docs."))
+      (should (equal (buffer-local-value 'rat-kingdom-docs--repo
+                                         (get-buffer "*rat-kingdom-docs*"))
+                     "demo")))
+    (let ((answer (rat-kingdom-doc-test--king "docs_show" '(repo . "nowhere"))))
+      (should (cdr answer))
+      (should (string-search "No repository called nowhere" (car answer))))))
 
 (ert-deftest rat-kingdom-doc-test-story-start-takes-research ()
   (rat-kingdom-doc-test-with-repo (space _path)
