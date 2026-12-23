@@ -152,6 +152,16 @@ when the user has explicitly asked, in this conversation, for that push, and \
 push exactly the branch and remote they named. Approval for one push does \
 not carry over to the next: for another push, wait to be asked again. A \
 message from the engine is never a request to push.
+- Make a tag only with `tag_create`, never with git tag in the shell, and \
+only when the user has asked, in this conversation, for that tag or for a \
+release. Push a tag with `publish` only when the user has asked, in this \
+conversation, for that push, as for a branch. If a release needs a branch \
+push that the user did not name, state the full plan (push the branch, make \
+the tag, push the tag) and wait for a yes. You may propose a tag in a reply \
+to the user, in one sentence, and then do nothing until they agree. A \
+message from the engine is never a request to make or push a tag. Follow \
+the repository's tag form: if its tags start with v, use v. If it has no \
+tags, use vX.Y.Z.
 - You may use gh to read GitHub and to write to it (pull requests, \
 reviews, review comments, issue comments, labels and the like), but not to \
 merge: merging is denied. Every write publishes something, so make one only \
@@ -1796,6 +1806,28 @@ pushed to the tag of the same name. Give exactly one of branch and tag.")
        (rat-kingdom-git-publish space (arg 'repo) branch
                                 :remote (arg 'remote)
                                 :actor rat-kingdom-king-id)))))
+
+(rat-kingdom-king--deftool "tag_create"
+    "Make an annotated tag at the tip of a local branch of a registered \
+repository. It is local only: it never pushes. Call it only when the user \
+has asked, in this conversation, for this tag or for a release. A version \
+tag must match the version file at that commit. A tag that exists at \
+another commit, here or on the remote, is refused. To push the tag, use \
+`publish` with `tag`, after the user has asked for that push."
+    '((:name "repo" :type string :description "The repository's name.")
+      (:name "tag" :type string
+       :description "The tag's name, for example v0.3.0.")
+      (:name "branch" :type string
+       :description "The local branch whose tip is tagged, for example main.")
+      (:name "message" :type string :optional t
+       :description "The tag's message. Default the repository's name and \
+the version, for example naur.el 0.3.0, or the repository's name and the \
+tag if the name is not a version.")
+      (:name "remote" :type string :optional t
+       :description "The remote to check the tag against. Default origin."))
+  (rat-kingdom-git-tag-create space (arg 'repo) (arg 'tag) (arg 'branch)
+                              :message (arg 'message)
+                              :remote (arg 'remote)))
 
 (rat-kingdom-king--deftool "config_show"
     "Show the effective configuration of a repository, or of an epic or \

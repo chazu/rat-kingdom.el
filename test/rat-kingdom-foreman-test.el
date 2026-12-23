@@ -154,8 +154,8 @@ the repository demo" prompt))
                                  "tell" "query" "task_create" "epic_retry"
                                  "story_start" "report")
                            #'string<)))
-      (dolist (refused '("publish" "repo_add" "repo_sync" "epic_create"
-                         "epic_start" "epic_cancel" "epic_verdict"
+      (dolist (refused '("publish" "tag_create" "repo_add" "repo_sync"
+                         "epic_create" "epic_start" "epic_cancel" "epic_verdict"
                          "foreman_start" "foreman_stop" "story_move"
                          "story_cancel" "fact_forget" "finish" "block"))
         (should-not (member refused names))
@@ -166,7 +166,7 @@ the repository demo" prompt))
                               rat-kingdom-foreman-test--id))))
     ;; The king's tools are unchanged, with the two to start and stop one.
     (let ((names (rat-kingdom-mcp-tool-names 'king)))
-      (dolist (name '("publish" "status" "verdict" "tell" "query"
+      (dolist (name '("publish" "tag_create" "status" "verdict" "tell" "query"
                       "foreman_start" "foreman_stop"))
         (should (member name names)))
       (should-not (member "report" names)))

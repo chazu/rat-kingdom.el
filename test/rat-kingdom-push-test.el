@@ -540,7 +540,18 @@ raw input."
     (let ((king (flat rat-kingdom-king-instructions)))
       (should (string-search "explicitly asked, in this conversation" king))
       (should (string-search "does not carry over to the next" king))
-      (should (string-search "Never push with git or gh" king)))
+      (should (string-search "Never push with git or gh" king))
+      ;; The tag rule (doc D-5946), next to the push rule.
+      (should (string-search "Make a tag only with `tag_create`, never with \
+git tag in the shell" king))
+      (should (string-search "for that tag or for a release" king))
+      (should (string-search "Push a tag with `publish` only when the user \
+has asked, in this conversation, for that push" king))
+      (should (string-search "never a request to make or push a tag" king))
+      (should (string-search "If it has no tags, use vX.Y.Z." king))
+      (should (< (string-search "Never push with git or gh" king)
+                 (string-search "Make a tag only with" king)
+                 (string-search "You may use gh to read GitHub" king))))
     (should (string-search "Pushing is blocked"
                            (flat rat-kingdom-run-rat-instructions)))
     (should (string-search "explicitly asked"

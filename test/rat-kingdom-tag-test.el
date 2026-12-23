@@ -467,5 +467,188 @@ says 0\\.6\\.0 and package\\.json at [0-9a-f]+ says 0\\.7\\.0\\'"
              (rat-kingdom-king-test--ok "publish" '(repo . "demo")
                                         '(tag . "v0.1.0"))))))
 
+;;;; tag_create
+
+(defun rat-kingdom-tag-test--local-tag (path tag)
+  "Return the object TAG is at in the repository at PATH, or nil."
+  (rat-kingdom-tag-test--remote-tag path tag))
+
+(defun rat-kingdom-tag-test--subject (path tag)
+  "Return the message subject of the tag TAG at PATH."
+  (rat-kingdom-git path "for-each-ref" "--format=%(contents:subject)"
+                   (concat "refs/tags/" tag)))
+
+(defun rat-kingdom-tag-test--create-refused (space path remote tag pattern
+                                                   thunk)
+  "Check that THUNK signals an error whose text matches PATTERN.
+Also check that TAG at PATH and on REMOTE is as it was, and that no
+receipt was written to SPACE."
+  (let ((before (rat-kingdom-tag-test--local-tag path tag)))
+    (rat-kingdom-tag-test--refused space remote tag pattern thunk)
+    (should (equal (rat-kingdom-tag-test--local-tag path tag) before))))
+
+(ert-deftest rat-kingdom-tag-test-create ()
+  ;; Test 11: an annotated tag with the default message at the tip.
+  (rat-kingdom-push-guard-test-with-remote (space path remote)
+    (let* ((commit (rat-kingdom-git-rev path "main"))
+           (short (substring commit 0 12))
+           (text (rat-kingdom-git-tag-create space "demo" "v0.1.0" "main")))
+      (should (equal text (format "Made tag v0.1.0 in demo: annotated, at %s, \
+the tip of main. No version file was found, so the version was not checked. \
+It is local only. main is not on origin at this commit yet. Publish main \
+first, then the tag." short)))
+      (should (equal (rat-kingdom-git path "cat-file" "-t" "refs/tags/v0.1.0")
+                     "tag"))
+      (should (equal (rat-kingdom-git-rev path "refs/tags/v0.1.0") commit))
+      (should (equal (rat-kingdom-tag-test--subject path "v0.1.0")
+                     "demo 0.1.0"))
+      ;; Local only, and no receipt.
+      (should-not (rat-kingdom-tag-test--remote-tag remote "v0.1.0"))
+      (should (= (rat-kingdom-tag-test--receipts space) 0))
+      ;; Again at the same commit: it exists, nothing changed.
+      (let ((object (rat-kingdom-tag-test--local-tag path "v0.1.0")))
+        (should (equal (rat-kingdom-git-tag-create space "demo" "v0.1.0" "main")
+                       (format "Tag v0.1.0 of demo exists already at %s, the \
+tip of main. Nothing changed." short)))
+        (should (equal (rat-kingdom-tag-test--local-tag path "v0.1.0") object))
+        ;; R5: main has moved on.
+        (rat-kingdom-story-test--commit path "a" "a\n" "Second")
+        (rat-kingdom-tag-test--create-refused
+         space path remote "v0.1.0"
+         (format "\\`demo has tag v0\\.1\\.0 at %s already\\.  rk never moves \
+a tag\\'" short)
+         (lambda () (rat-kingdom-git-tag-create space "demo" "v0.1.0" "main")))
+        (should (equal (rat-kingdom-tag-test--local-tag path "v0.1.0")
+                       object))))))
+
+(ert-deftest rat-kingdom-tag-test-create-texts ()
+  ;; The branch on the remote, a name that is no version, a message,
+  ;; and a remote that cannot be reached.
+  (rat-kingdom-push-guard-test-with-remote (space path remote)
+    (rat-kingdom-story-test--commit
+     path "demo.el" ";;; demo.el\n;; Version: 0.2.0\n" "Add demo.el")
+    (rat-kingdom-git-publish space "demo" "main")
+    (let ((short (substring (rat-kingdom-git-rev path "main") 0 12)))
+      (should (equal (rat-kingdom-git-tag-create space "demo" "v0.2.0" "main")
+                     (format "Made tag v0.2.0 in demo: annotated, at %s, the \
+tip of main. Version 0.2.0 in demo.el matches. It is local only. main is on \
+origin, so the tag can be published with publish tag=v0.2.0 when the user \
+asks for that push." short)))
+      ;; Not a version name: no version text, and the default message
+      ;; has the tag.
+      (should (equal (rat-kingdom-git-tag-create space "demo" "before-refactor"
+                                                 "main")
+                     (format "Made tag before-refactor in demo: annotated, at \
+%s, the tip of main. It is local only. main is on origin, so the tag can be \
+published with publish tag=before-refactor when the user asks for that push."
+                             short)))
+      (should (equal (rat-kingdom-tag-test--subject path "before-refactor")
+                     "demo before-refactor"))
+      ;; A message of the caller's.
+      (rat-kingdom-git-tag-create space "demo" "mine" "main"
+                                  :message "The first release")
+      (should (equal (rat-kingdom-tag-test--subject path "mine")
+                     "The first release"))
+      ;; A remote that cannot be reached: the tag is made all the same.
+      (rat-kingdom-git path "remote" "add" "dead"
+                       (expand-file-name "../nowhere.git" path))
+      (should (string-suffix-p
+               "It is local only. dead could not be reached, so the tag was \
+not checked against it. publish checks dead again before it pushes the tag."
+               (rat-kingdom-git-tag-create space "demo" "away" "main"
+                                           :remote "dead")))
+      (should (rat-kingdom-tag-test--local-tag path "away"))
+      (should-not (rat-kingdom-tag-test--remote-tag remote "away"))
+      (should (= (rat-kingdom-tag-test--receipts space) 1)))))
+
+(ert-deftest rat-kingdom-tag-test-create-refusals ()
+  ;; R2, R3, R6, R8 and R10 for tag_create.  Each changes nothing.
+  (rat-kingdom-push-guard-test-with-remote (space path remote)
+    (rat-kingdom-story-test--commit
+     path "demo.el" ";;; demo.el\n;; Version: 0.1.0\n" "Add demo.el")
+    (rat-kingdom-git-publish space "demo" "main")
+    (cl-flet ((refused (tag pattern thunk)
+                (rat-kingdom-tag-test--create-refused space path remote tag
+                                                      pattern thunk)))
+      ;; R3: not tag names.
+      (dolist (name '("-v1" "+v1" "v1:x" "v1..2" "" "a b" nil))
+        (refused "v1" "\\`Not a tag name"
+                 (lambda () (rat-kingdom-git-tag-create space "demo" name
+                                                        "main"))))
+      ;; R2: an unknown repository or remote.
+      (refused "v1" "no repository called nope"
+               (lambda () (rat-kingdom-git-tag-create space "nope" "v1" "main")))
+      (refused "v1" "demo has no remote called elsewhere"
+               (lambda () (rat-kingdom-git-tag-create space "demo" "v1" "main"
+                                                      :remote "elsewhere")))
+      ;; R10: no such local branch.
+      (dolist (branch '("nope" "" nil "a..b"))
+        (refused "v1" "\\`demo has no branch"
+                 (lambda () (rat-kingdom-git-tag-create space "demo" "v1"
+                                                        branch))))
+      ;; R8: the version file at the commit says 0.1.0.
+      (refused "v0.2.0"
+               "\\`Tag v0\\.2\\.0 of demo says 0\\.2\\.0, but demo\\.el at \
+[0-9a-f]\\{12\\} says 0\\.1\\.0\\'"
+               (lambda () (rat-kingdom-git-tag-create space "demo" "v0.2.0"
+                                                      "main")))
+      ;; R6: the remote has the tag, here at another commit.
+      (let ((first (rat-kingdom-git-rev path "main^")))
+        (rat-kingdom-git remote "update-ref" "refs/tags/v0.1.0" first)
+        (refused "v0.1.0"
+                 (format "\\`origin has tag v0\\.1\\.0 at %s, not [0-9a-f]\\{12\\}\
+\\.  rk never moves or deletes a tag\\'" (substring first 0 12))
+                 (lambda () (rat-kingdom-git-tag-create space "demo" "v0.1.0"
+                                                        "main")))
+        ;; And at the same commit: the release is on the remote already.
+        (rat-kingdom-git remote "update-ref" "refs/tags/v0.1.0"
+                         (rat-kingdom-git-rev path "main"))
+        (refused "v0.1.0" "so the release is already on origin\\'"
+                 (lambda () (rat-kingdom-git-tag-create space "demo" "v0.1.0"
+                                                        "main"))))
+      (should-not (rat-kingdom-tag-test--local-tag path "v0.1.0"))
+      (should-not (rat-kingdom-tag-test--local-tag path "v1")))))
+
+(ert-deftest rat-kingdom-tag-test-create-king ()
+  ;; tag_create through the king's tools, then publish of the tag.
+  (rat-kingdom-push-guard-test-with-remote (space path remote)
+    (rat-kingdom-king-test--start space)
+    (rat-kingdom-king-test--ok "publish" '(repo . "demo") '(branch . "main"))
+    (should (string-search
+             "main is on origin, so the tag can be published"
+             (rat-kingdom-king-test--ok "tag_create" '(repo . "demo")
+                                        '(tag . "v0.1.0") '(branch . "main"))))
+    (should (string-search
+             "exists already"
+             (rat-kingdom-king-test--ok "tag_create" '(repo . "demo")
+                                        '(tag . "v0.1.0") '(branch . "main")
+                                        '(remote . "origin"))))
+    (let ((answer (rat-kingdom-king-test--call "tag_create" '(repo . "demo")
+                                               '(tag . "v0.2.0")
+                                               '(branch . "nope"))))
+      (should (cdr answer))
+      (should (string-search "demo has no branch nope" (car answer))))
+    (should-not (rat-kingdom-tag-test--remote-tag remote "v0.1.0"))
+    (should (= (rat-kingdom-tag-test--receipts space) 1))
+    (rat-kingdom-king-test--ok "publish" '(repo . "demo") '(tag . "v0.1.0"))
+    (should (equal (rat-kingdom-tag-test--remote-tag remote "v0.1.0")
+                   (rat-kingdom-tag-test--local-tag path "v0.1.0")))))
+
+(ert-deftest rat-kingdom-tag-test-create-king-only ()
+  ;; Test 13: tag_create is the king's alone.
+  (should (member "tag_create" (rat-kingdom-mcp-tool-names 'king)))
+  (dolist (role '(rat foreman consul researcher))
+    (should-not (member "tag_create" (rat-kingdom-mcp-tool-names role))))
+  (let ((description (replace-regexp-in-string
+                      "[ \n]+" " "
+                      (plist-get (cl-find "tag_create" rat-kingdom-mcp--tools
+                                          :key (lambda (tool)
+                                                 (plist-get tool :name))
+                                          :test #'equal)
+                                 :description))))
+    (should (string-search "It is local only: it never pushes" description))
+    (should (string-search "asked, in this conversation, for this tag or for \
+a release" description))))
+
 (provide 'rat-kingdom-tag-test)
 ;;; rat-kingdom-tag-test.el ends here
