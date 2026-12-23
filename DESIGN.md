@@ -1882,7 +1882,9 @@ remote, only on the user's explicit request, and writes a receipt.
 **Built:** `publish` (repo, branch, remote defaulting to `origin`) runs
 `git push REMOTE COMMIT:refs/heads/BRANCH` in Emacs itself, from the
 repository's path, with the user's own configuration and credentials. It
-never forces; a rejected push returns Git's error. The receipt is a
+never forces; a rejected push returns Git's error. It adds
+`--no-follow-tags`, so a user's `push.followTags = true` does not push tags
+with the branch. The receipt is a
 persistent `published` tuple scoped to the repository, with no owner, so
 it outlives every story. The king's instructions and the tool's
 description say it may be called only when the user has asked for that
