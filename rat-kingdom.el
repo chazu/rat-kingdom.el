@@ -37,6 +37,9 @@
 ;;   M-x rat-kingdom-king         start the king, or show it; then tell
 ;;                                it what you want done and where
 ;;   M-x rat-kingdom-inspect      watch the space
+;;   M-x rat-kingdom-docs         list the docs research stories wrote,
+;;                                and read, approve or forget them
+;;   M-x rat-kingdom-doc-open     read one doc
 ;;   M-x rat-kingdom-consul-start start a consul, a rat to talk with
 ;;                                about one repository, and show it
 ;;   M-x rat-kingdom-consul-dismiss dismiss one; its commits become
@@ -91,6 +94,7 @@
 (require 'rat-kingdom-fact)
 (require 'rat-kingdom-message)
 (require 'rat-kingdom-doc)
+(require 'rat-kingdom-docs)
 (require 'rat-kingdom-epic)
 (require 'rat-kingdom-plan)
 (require 'rat-kingdom-board)
@@ -487,7 +491,7 @@ rest is read from the space at each call, so it is current."
     "rat-kingdom-run" "rat-kingdom-workflow" "rat-kingdom-task"
     "rat-kingdom-config" "rat-kingdom-story" "rat-kingdom-king"
     "rat-kingdom-fact" "rat-kingdom-message" "rat-kingdom-doc"
-    "rat-kingdom-epic"
+    "rat-kingdom-docs" "rat-kingdom-epic"
     "rat-kingdom-plan" "rat-kingdom-board" "rat-kingdom-issue"
     "rat-kingdom-ledger" "rat-kingdom-foreman" "rat-kingdom-consul"
     "rat-kingdom-naur" "rat-kingdom")
@@ -532,13 +536,16 @@ feature is not loaded."
 (defun rat-kingdom--load-files (directory)
   "Load the source of every rat-kingdom file in DIRECTORY again.
 Variables keep their values, as `defvar' does, but a user option that
-was at its default takes its new default, and the inspector's keymap is
-made again, and so is the agent view's if the view is loaded.  Files
+was at its default takes its new default, the keymaps of the inspector
+and of the doc buffers are made again, and so is the agent view's if
+the view is loaded.  Files
 of `rat-kingdom--optional-files' are loaded only if they were loaded
 before.  Return the files loaded."
   (let ((options (rat-kingdom--options-at-default))
         (names (rat-kingdom--files-to-load)))
     (makunbound 'rat-kingdom-inspector-mode-map)
+    (makunbound 'rat-kingdom-docs-mode-map)
+    (makunbound 'rat-kingdom-doc-view-mode-map)
     (when (member "rat-kingdom-agent-view" names)
       (makunbound 'rat-kingdom-agent-view-mode-map))
     (prog1 (mapcar (lambda (name)

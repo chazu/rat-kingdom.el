@@ -1037,6 +1037,33 @@ payload contains, newest first, archived tuples too if asked. Ask it
 wrong with `fact_forget`. Other code can add its own section to a
 worker's prompt through `rat-kingdom-story-brief-functions`.
 
+### Reading docs
+
+`M-x rat-kingdom-docs` lists the docs that research stories wrote, newest
+first: id, repository, status, title, story and when each was written.
+With a prefix argument it asks for a repository and lists only its docs.
+`M-x rat-kingdom-doc-open` reads a doc's id, with completion, and shows
+the doc. The list and the doc buffers do not need a2ui.
+
+| Key   | Does in the list                                      |
+|-------|-------------------------------------------------------|
+| `RET` | open the doc at point (a click on its title does too) |
+| `r`   | show only one repository's docs (empty for all)       |
+| `a`   | approve the draft at point, after asking              |
+| `k`   | forget the doc at point, after asking (`d` too)       |
+| `g`   | read the space again                                  |
+
+A doc buffer, `*rat-kingdom doc D-1a2b*`, is read-only. It shows the
+doc's fields (title, repository, status, topic, story, run, when it was
+written and who recorded it) and then its text. If markdown-mode is
+installed, the text is in `markdown-view-mode`. Else it is in `text-mode`
+with outline headings. In a doc buffer, `q` quits, `g` reads the doc
+again and `l` shows the list.
+
+`a` does to one doc what a pass verdict does to each draft of its story:
+every later worker in the repository is told of it. `k` does what the
+king's `doc_forget` does: the doc moves to the archive.
+
 ### Workflows
 
 A workflow is data: places, and the step taken from each.

@@ -587,7 +587,8 @@ final place of a workflow with no `:merge` step; the task of a complete
 story is closed and an epic counts it as merged. `doc_forget` moves the
 doc to the archive (`rat-kingdom-space-archive`, reason `forget`) rather
 than retracting it, so `query` with `archived` still finds it and its id
-is never reused.
+is never reused. The user lists, reads, approves and forgets docs with
+`M-x rat-kingdom-docs` and `M-x rat-kingdom-doc-open` (`rat-kingdom-docs.el`).
 
 - **The `research` workflow** is built in:
 
