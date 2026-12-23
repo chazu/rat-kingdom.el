@@ -134,7 +134,7 @@ is the audit trail and can be replayed.
 | `event` | affine | ingress, engine | something happened outside or inside |
 | `stuck` | persistent | watchdog | a token that cannot move |
 | `repo` | persistent | user | a registered repository: path, target branch, check, setup |
-| `published` | persistent | king `publish`, user | a push receipt: repo (scope), branch, remote and URL, old and new remote commit, actor, time. For a tag, the identity is `refs/tags/NAME` and the payload has `:tag`, `:kind` (annotated or lightweight), `:commit`, the old and new remote object, `:version` and no `:branch` |
+| `published` | persistent | king `publish`, user | a push receipt: repo (scope), branch, remote and URL, old and new remote commit, actor, time. For a tag, the identity is `refs/tags/NAME` and the payload has `:tag`, `:kind` (annotated or lightweight), `:commit`, the old and new remote object, `:version` and `:version-files` (the checked version and the files that gave it, or nil) and no `:branch` |
 | `epic` | persistent | king's epic tools, engine | a running epic, scoped to its repo and named by its br id: `:state` (`running`, `paused`, `landing`, `done`, `cancelled`), `:title`, `:max-parallel`, `:held` (tasks not to be restarted by themselves, with reasons), `:merged`, `:started`, `:finished`; with a feature branch also `:branch`, `:target`, `:landing` (`check`, `review` or `fix`), `:fix-task`, `:candidate`, the checked `:commit`, `:base` and `:head`, `:reviewed` and `:landed`; always replaced whole, in one transaction |
 
 ### 5.5 The rule: agents write, rules read
@@ -1909,8 +1909,40 @@ with the object id so that exactly what was checked is pushed. It never
 uses `--tags`, `--follow-tags`, `--mirror`, `+` or `--force`. A refusal
 changes nothing and writes no receipt. The receipt's identity is
 `refs/tags/NAME`, so it cannot clash with a branch receipt.
-`M-x rat-kingdom-publish-tag` is the user's own way in. The version check
-(R8) and `tag_create` are not built yet.
+`M-x rat-kingdom-publish-tag` is the user's own way in. `tag_create` is
+not built yet.
+
+**Built:** the version check (R8). A version name is
+`v?MAJOR.MINOR[.PATCH][-PRE][+BUILD]`, and its version is the name
+without the `v` (`rat-kingdom-git-version-name`). A tag with another
+name gets no check. `rat-kingdom-git-versions-at` reads the files in
+the top directory of the tag's commit with `git show COMMIT:PATH`. It
+never reads the working tree. It returns `(FILE . VERSION)` for each
+file that gives a version:
+
+| file | version |
+|---|---|
+| `*.el`, not `*-pkg.el` | `;; Package-Version:` or else `;; Version:` in the first 40 lines |
+| `NAME-pkg.el` | the version string of `define-package`, read with `read` |
+| `package.json` | the top-level `"version"` |
+| `Cargo.toml` | `version` in `[package]` or `[workspace.package]` |
+| `pyproject.toml` | `version` in `[project]`, unless its `dynamic` list names it |
+
+The TOML scan is line-based: it splits the file at table lines and
+finds `version = "..."` in the table. It reads no inline tables and no
+dotted keys. `rat-kingdom-git-version-check` compares each version with
+the tag's version as strings, so `0.2` does not match `0.2.0`. If any
+file disagrees, `publish` refuses and names each file and its version,
+for example `Tag v0.2.0 of demo says 0.2.0, but demo.el at 1a2b3c4d5e6f
+says 0.1.0`. `go.mod` gives no version. If the commit has one, a version
+tag must start with `v`, and a tag with MAJOR 2 or more needs a module
+path that ends in `/vMAJOR`. The check runs after R7 and before the
+push. It does not run when the remote already has the tag at the same
+object. The receipt's `:version` is the version that the files gave,
+and `:version-files` names them. Both are nil if no file gave a
+version. The answer adds `Version 0.2.0 in naur.el matches.` or `No
+version file was found, so the version was not checked.` for a version
+tag.
 
 ## 12. Guards
 

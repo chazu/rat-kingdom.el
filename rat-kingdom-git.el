@@ -20,11 +20,14 @@
 ;;
 ;; The one push is `rat-kingdom-git-publish', which the user, or the king
 ;; on the user's explicit request, calls to push one branch to one
-;; remote.  `rat-kingdom-git-publish-tag' pushes one tag the same way.
-;; Neither forces, and each writes a `published' tuple as a receipt.  The branches rat-kingdom makes are guarded, in the
-;; repository's Git configuration, from a push that names no remote
-;; (`rat-kingdom-git-push-guard'), so that the user does not push them
-;; by accident; `publish' names its remote, and is not affected.
+;; remote.  `rat-kingdom-git-publish-tag' pushes one tag the same way,
+;; after it checks a version tag against the version files at its
+;; commit (`rat-kingdom-git-version-check').  Neither forces, and each
+;; writes a `published' tuple as a receipt.  The branches rat-kingdom
+;; makes are guarded, in the repository's Git configuration, from a
+;; push that names no remote (`rat-kingdom-git-push-guard'), so that the
+;; user does not push them by accident; `publish' names its remote, and
+;; is not affected.
 ;;
 ;; Everything here returns quickly, except a push, which waits for the
 ;; remote.  A repository's own check is run as a separate process by
@@ -47,6 +50,9 @@
   :group 'rat-kingdom)
 
 (define-error 'rat-kingdom-git-error "Git failed")
+
+(defvar json-object-type)
+(declare-function json-read-from-string "json" (string))
 
 ;;;; Running Git
 
@@ -472,6 +478,210 @@ fetch is done: each tip that exists locally is checked with
               (cl-return nil))
           (setq missing t))))))
 
+;;;; Version check
+
+;; A version tag must agree with the version files at its commit (doc
+;; D-5946, refusal R8).  The files are read with `git show COMMIT:PATH',
+;; never from the working tree, and only in the top directory.  The
+;; parsing is simple on purpose: a line-based scan for headers and TOML
+;; tables, and the built-in reader and JSON parser.
+
+(defconst rat-kingdom-git--version-name-regexp
+  (concat "\\`v?\\([0-9]+\\)\\.[0-9]+\\(?:\\.[0-9]+\\)?"
+          "\\(?:-[0-9A-Za-z.-]+\\)?\\(?:\\+[0-9A-Za-z.-]+\\)?\\'")
+  "A version name: v?MAJOR.MINOR[.PATCH][-PRE][+BUILD].")
+
+(defun rat-kingdom-git-version-name (tag)
+  "Return the version that the tag name TAG gives, or nil.
+TAG is a version name if it matches v?MAJOR.MINOR[.PATCH][-PRE][+BUILD].
+The version is TAG without its leading v."
+  (when (and (stringp tag)
+             (string-match-p rat-kingdom-git--version-name-regexp tag))
+    (string-remove-prefix "v" tag)))
+
+(defun rat-kingdom-git--el-version (text)
+  "Return the version header in the first 40 lines of the Lisp TEXT, or nil.
+`;; Package-Version:' comes before `;; Version:'."
+  (let* ((lines (split-string text "\n"))
+         (head (string-join (cl-subseq lines 0 (min 40 (length lines))) "\n"))
+         (case-fold-search t))
+    (cl-some (lambda (header)
+               (when (string-match
+                      (format "^;+[ \t]*%s:[ \t]*\\([^ \t\n]+\\)" header)
+                      head)
+                 (match-string 1 head)))
+             '("Package-Version" "Version"))))
+
+(defun rat-kingdom-git--pkg-el-version (text)
+  "Return the version string of the `define-package' form in TEXT, or nil."
+  (let ((form (ignore-errors (car (read-from-string text)))))
+    (when (and (consp form) (eq (car form) 'define-package)
+               (stringp (nth 2 form)))
+      (nth 2 form))))
+
+(defun rat-kingdom-git--json-version (text)
+  "Return the top-level \"version\" string of the JSON TEXT, or nil."
+  (let ((object (ignore-errors
+                  (if (fboundp 'json-parse-string)
+                      (json-parse-string text :object-type 'alist)
+                    (require 'json)
+                    (let ((json-object-type 'alist))
+                      (json-read-from-string text))))))
+    (when (consp object)
+      (let ((version (alist-get 'version object)))
+        (and (stringp version) version)))))
+
+(defun rat-kingdom-git--toml-tables (text)
+  "Return the tables of the TOML TEXT as an alist of (NAME . BODY).
+NAME is the text between the brackets of a `[NAME]' line, trimmed.
+BODY is the text of the lines up to the next table.  Keys before the
+first table are under the name \"\".  An array of tables (`[[NAME]]')
+is under the name \"[NAME]\", so it never matches a plain table."
+  (let ((tables nil) (name "") (lines nil))
+    (dolist (line (append (split-string text "\n") (list "[]")))
+      (if (string-match "\\`[ \t]*\\[\\(\\[?[^]\n]*\\]?\\)\\][ \t]*\\(?:#.*\\)?\\'"
+                        line)
+          (progn
+            (push (cons name (string-join (nreverse lines) "\n")) tables)
+            (setq name (string-trim (match-string 1 line))
+                  lines nil))
+        (push line lines)))
+    (nreverse tables)))
+
+(defun rat-kingdom-git--toml-string (body key)
+  "Return the string value of KEY in the TOML table BODY, or nil."
+  (when (string-match
+         (format "^[ \t]*%s[ \t]*=[ \t]*\\(?:\"\\([^\"\n]*\\)\"\\|'\\([^'\n]*\\)'\\)"
+                 (regexp-quote key))
+         body)
+    (or (match-string 1 body) (match-string 2 body))))
+
+(defun rat-kingdom-git--toml-version (text tables)
+  "Return the version in the first of TABLES in the TOML TEXT that has one.
+A table whose `dynamic' list names \"version\" gives none."
+  (let ((parsed (rat-kingdom-git--toml-tables text)))
+    (cl-some (lambda (table)
+               (when-let* ((body (cdr (assoc table parsed))))
+                 (unless (string-match-p
+                          "^[ \t]*dynamic[ \t]*=[ \t]*\\[[^]]*[\"']version[\"']"
+                          body)
+                   (rat-kingdom-git--toml-string body "version"))))
+             tables)))
+
+(defun rat-kingdom-git--top-files (path commit)
+  "Return the names of the files in the top directory of COMMIT at PATH."
+  (delq nil
+        (mapcar (lambda (entry)
+                  ;; MODE TYPE OBJECT TAB NAME
+                  (when (string-match "\\`[0-9]+ blob [0-9a-f]+\t\\(.+\\)\\'"
+                                      entry)
+                    (match-string 1 entry)))
+                (split-string (rat-kingdom-git path "ls-tree" "-z" commit)
+                              "\0" t))))
+
+(defun rat-kingdom-git--show (path commit file)
+  "Return the text of FILE at COMMIT in the repository at PATH, trimmed."
+  (rat-kingdom-git path "show" (concat commit ":" file)))
+
+(defun rat-kingdom-git--file-version (file text)
+  "Return the version that the file FILE with the text TEXT gives, or nil."
+  (cond ((string-suffix-p "-pkg.el" file)
+         (rat-kingdom-git--pkg-el-version text))
+        ((string-suffix-p ".el" file) (rat-kingdom-git--el-version text))
+        ((equal file "package.json") (rat-kingdom-git--json-version text))
+        ((equal file "Cargo.toml")
+         (rat-kingdom-git--toml-version text '("package" "workspace.package")))
+        ((equal file "pyproject.toml")
+         (rat-kingdom-git--toml-version text '("project")))))
+
+(defun rat-kingdom-git-versions-at (path commit)
+  "Return the version files at COMMIT of the repository at PATH.
+The value is a list of (FILE . VERSION), one for each file in the top
+directory of COMMIT that gives a version, in Git's order.  The files
+are read with `git show COMMIT:FILE', never from the working tree.
+The files are: each *.el (its `;; Package-Version:' or else `;; Version:'
+header in the first 40 lines), each NAME-pkg.el (the version of its
+`define-package'), package.json (its top-level \"version\"), Cargo.toml
+\(`version' in [package] or [workspace.package]) and pyproject.toml
+\(`version' in [project], unless it is dynamic)."
+  (delq nil
+        (mapcar (lambda (file)
+                  (when (or (string-suffix-p ".el" file)
+                            (member file '("package.json" "Cargo.toml"
+                                           "pyproject.toml")))
+                    (when-let* ((version (rat-kingdom-git--file-version
+                                          file
+                                          (rat-kingdom-git--show path commit
+                                                                 file))))
+                      (cons file version))))
+                (rat-kingdom-git--top-files path commit))))
+
+(defun rat-kingdom-git--go-module (path commit)
+  "Return the module path of go.mod at COMMIT of PATH, or nil.
+Return t if go.mod exists and names no module."
+  (when (member "go.mod" (rat-kingdom-git--top-files path commit))
+    (let ((text (rat-kingdom-git--show path commit "go.mod")))
+      (if (string-match "^module[ \t]+\"?\\([^\" \t\n]+\\)" text)
+          (match-string 1 text)
+        t))))
+
+(defun rat-kingdom-git--and-list (items)
+  "Join the strings ITEMS as \"a, b and c\"."
+  (if (cdr items)
+      (concat (string-join (butlast items) ", ") " and " (car (last items)))
+    (car items)))
+
+(defun rat-kingdom-git--version-text (version files)
+  "Return the text for a version check of a version tag.
+VERSION is the version that FILES gave, or nil if no file gave one."
+  (if version
+      (format "Version %s in %s matches." version
+              (rat-kingdom-git--and-list files))
+    "No version file was found, so the version was not checked."))
+
+(defun rat-kingdom-git-version-check (path commit tag &optional name)
+  "Check the version tag TAG against the version files at COMMIT of PATH.
+NAME is the repository's name, for the texts.  Return nil if TAG is
+not a version name: such a tag gets no check.  Else return a plist:
+`:version' is the tag's version if a version file gave one, else nil,
+`:files' are the files that gave it, and `:text' says what was found,
+for example \"Version 0.2.0 in naur.el matches.\" or \"No version file
+was found, so the version was not checked.\"
+
+Signal an error (refusal R8) if any version file gives another version.
+The text names each such file and its version.  The strings are
+compared exactly: 0.2 does not match 0.2.0.  If the commit has a
+go.mod, a version tag must start with v, and a tag with MAJOR 2 or
+more needs a module path that ends in /vMAJOR."
+  (when-let* ((version (rat-kingdom-git-version-name tag)))
+    (let* ((found (rat-kingdom-git-versions-at path commit))
+           (wrong (cl-remove version found :key #'cdr :test #'equal))
+           (short (substring commit 0 (min 12 (length commit))))
+           (module (rat-kingdom-git--go-module path commit))
+           (major (progn (string-match rat-kingdom-git--version-name-regexp tag)
+                         (string-to-number (match-string 1 tag)))))
+      (when wrong
+        (error "Tag %s%s says %s, but %s"
+               tag (if name (concat " of " name) "") version
+               (rat-kingdom-git--and-list
+                (mapcar (lambda (entry)
+                          (format "%s at %s says %s"
+                                  (car entry) short (cdr entry)))
+                        wrong))))
+      (when module
+        (unless (string-prefix-p "v" tag)
+          (error "Tag %s is a version of the Go module in go.mod at %s, so \
+it must start with v" tag short))
+        (when (and (>= major 2) (stringp module)
+                   (not (string-match-p (format "[/.]v%d\\'" major) module)))
+          (error "Tag %s has major version %d, but the module path %s in \
+go.mod at %s does not end in /v%d"
+                 tag major module short major)))
+      (let ((files (mapcar #'car found)))
+        (list :version (and files version) :files files
+              :text (rat-kingdom-git--version-text (and files version)
+                                                   files))))))
+
 (cl-defun rat-kingdom-git-publish-tag (space name tag &key remote actor)
   "Push the tag TAG of the repository NAME in SPACE to REMOTE.
 Return a receipt.  TAG is a local tag.  REMOTE is one of the
@@ -481,7 +691,8 @@ is pushed to the tag of the same name on REMOTE, and no other ref.
 The push is refused, and nothing is written, if TAG is not a tag name,
 if the repository has no such tag, if the tag does not point to a
 commit, if REMOTE has the tag at another object, or if the tag's
-commit is on no branch of REMOTE.  rat-kingdom never moves or deletes
+commit is on no branch of REMOTE, or if a version file at the commit
+gives another version than TAG.  rat-kingdom never moves or deletes
 a tag.  If REMOTE has the tag at the same object, nothing is pushed,
 and the receipt has `:old' equal to `:new'.  The push is never forced.
 If Git refuses it, Git's error is signalled as `rat-kingdom-git-error'.
@@ -493,7 +704,14 @@ The receipt is a `published' tuple in SPACE, scoped to NAME, with the
 identity refs/tags/TAG.  Its payload has `:tag', `:kind' (\"annotated\"
 or \"lightweight\"), `:commit', `:old' (the object the remote had, or
 nil), `:new' (the tag's object), `:remote', `:url', `:actor' (ACTOR,
-by default \"user\"), `:time' and `:version', which is nil for now."
+by default \"user\"), `:time', `:version' and `:version-files'.
+
+If TAG is a version name, its version is checked before the push
+against the version files at the commit (see
+`rat-kingdom-git-version-check').  If a file disagrees, the push is
+refused.  `:version' is the version that the files gave, and
+`:version-files' are those files.  Both are nil if no file gave a
+version, if TAG is not a version name, or if nothing was pushed."
   (let* ((repo (or (rat-kingdom-repo-get space name)
                    (error "There is no repository called %s" name)))
          (path (plist-get repo :path))
@@ -518,7 +736,8 @@ by default \"user\"), `:time' and `:version', which is nil for now."
            (kind (if (equal (rat-kingdom-git path "cat-file" "-t" object) "tag")
                      "annotated"
                    "lightweight"))
-           (old (rat-kingdom-git--remote-tag path remote tag)))
+           (old (rat-kingdom-git--remote-tag path remote tag))
+           (check nil))
       (when (and old (not (equal (car old) object)))
         (error "%s has tag %s at %s, not %s.  rk never moves or deletes a tag%s"
                remote tag (substring (car old) 0 12) (substring object 0 12)
@@ -536,6 +755,8 @@ already on %s"
                      ".  Some of the remote's branches are not here: fetch \
 first (repo_sync)"
                    "")))
+        ;; Refusal R8: a version file at the commit disagrees.
+        (setq check (rat-kingdom-git-version-check path commit tag name))
         ;; The object, not the name, so that exactly what was checked is
         ;; pushed.  One explicit refspec, no `+', no --force, no --tags.
         (pcase-let ((`(,exit ,output ,errors)
@@ -559,7 +780,8 @@ was forced:\n%s"
                                               remote))
                       :actor actor
                       :time (format-time-string "%FT%T%z")
-                      :version nil)
+                      :version (plist-get check :version)
+                      :version-files (plist-get check :files))
        :actor actor))))
 
 (defun rat-kingdom-git--describe-tag (receipt)
@@ -571,10 +793,15 @@ was forced:\n%s"
         (format "Tag %s of %s is already on %s (%s) at %s; nothing changed."
                 (plist-get payload :tag) (plist-get receipt :scope)
                 (plist-get payload :remote) url commit)
-      (format "Pushed tag %s of %s to %s (%s): new %s tag at %s."
-              (plist-get payload :tag) (plist-get receipt :scope)
-              (plist-get payload :remote) url
-              (plist-get payload :kind) commit))))
+      (concat
+       (format "Pushed tag %s of %s to %s (%s): new %s tag at %s."
+               (plist-get payload :tag) (plist-get receipt :scope)
+               (plist-get payload :remote) url
+               (plist-get payload :kind) commit)
+       (when (rat-kingdom-git-version-name (plist-get payload :tag))
+         (concat " " (rat-kingdom-git--version-text
+                      (plist-get payload :version)
+                      (plist-get payload :version-files))))))))
 
 (defun rat-kingdom-git-publish-describe (receipt)
   "Return a line saying what the `published' tuple RECEIPT records.
