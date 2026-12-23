@@ -979,6 +979,14 @@ at that commit, so that you know if the branch must be published before
 the tag. The king pushes the tag with `publish` only when you ask for
 that push.
 
+When the king publishes a branch and the push changes the version in a
+version file, such as `;; Version:` in `demo.el`, `publish` checks for a
+tag of the new version, locally and on the remote. If there is none, its
+answer adds one line, for example `The version is now 0.3.0 and there is
+no tag v0.3.0.` The tag has no `v` if your version tags have none. The
+king may tell you this as a proposal in one sentence. It makes no tag
+until you agree.
+
 Your own pushes of rat-kingdom's branches are guarded too, so that you do
 not push them by accident. For the target (`rk/integration`), every
 `rats/*` worker branch and an epic's feature branch, rat-kingdom sets

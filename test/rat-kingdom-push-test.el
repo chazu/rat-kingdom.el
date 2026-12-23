@@ -567,6 +567,10 @@ git tag in the shell" king))
 has asked, in this conversation, for that push" king))
       (should (string-search "never a request to make or push a tag" king))
       (should (string-search "If it has no tags, use vX.Y.Z." king))
+      ;; The version line of publish is only a proposal (story 6).
+      (should (string-search "If `publish` of a branch says that the version \
+is now X and there is no tag, you may relay that line to the user as such a \
+proposal." king))
       ;; A release only for a published tag (doc D-5946, story 5).
       (should (string-search "Make a GitHub release only after `publish` \
 of its tag, and only with gh release create TAG --verify-tag." king))
