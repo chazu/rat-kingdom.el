@@ -150,7 +150,18 @@
                      "gh api -X PUT repos/o/r/pulls/12/merge"
                      "gh api graphql -f query='mutation { mergePullRequest(input: {}) { clientMutationId } }'"
                      "gh api graphql -f query='mutation { enablePullRequestAutoMerge }'"
-                     "bash -c 'gh pr merge 12'"))
+                     "bash -c 'gh pr merge 12'"
+                     ;; A ref made through gh (doc D-5946).
+                     "gh release create v1 --notes x"
+                     "gh release create v1"
+                     "gh -R o/r release create v1 --notes x"
+                     "gh release -R o/r create v1 --title v1"
+                     "gh release new v1"
+                     "gh release create v1 --verify-tag=false"
+                     "gh api repos/o/r/git/refs -f ref=x"
+                     "gh api -X POST /repos/o/r/git/tags -f tag=v1"
+                     "gh api -X PATCH repos/o/r/git/refs/heads/main -f sha=x"
+                     "cd x && gh release create v1"))
     (should (rat-kingdom-agent-shell-publishing-command-p command 0 t)))
   (dolist (command '("gh pr create --fill"
                      "gh pr create --title 'Fix the merge'"
@@ -158,7 +169,14 @@
                      "gh pr review 12 --approve"
                      "gh issue comment 3 --body hi"
                      "gh api repos/o/r/pulls/12/comments"
-                     "gh -R o/r pr list"))
+                     "gh -R o/r pr list"
+                     "gh release create v1 --verify-tag"
+                     "gh release create v1 --verify-tag --notes x"
+                     "gh release create --verify-tag v1 --notes x"
+                     "gh -R o/r release create v1 --verify-tag=true"
+                     "gh release view v1"
+                     "gh release list"
+                     "gh api repos/o/r/releases"))
     (should-not (rat-kingdom-agent-shell-publishing-command-p command 0 t))
     ;; A worker is refused them all.
     (should (rat-kingdom-agent-shell-publishing-command-p command))))
@@ -549,6 +567,9 @@ git tag in the shell" king))
 has asked, in this conversation, for that push" king))
       (should (string-search "never a request to make or push a tag" king))
       (should (string-search "If it has no tags, use vX.Y.Z." king))
+      ;; A release only for a published tag (doc D-5946, story 5).
+      (should (string-search "Make a GitHub release only after `publish` \
+of its tag, and only with gh release create TAG --verify-tag." king))
       (should (< (string-search "Never push with git or gh" king)
                  (string-search "Make a tag only with" king)
                  (string-search "You may use gh to read GitHub" king))))

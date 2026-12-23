@@ -480,10 +480,35 @@ pulls/N/merge and GraphQL's mergePullRequest have it."
                (seq-some (lambda (word) (string-match-p "merge" word))
                          words))))))
 
+(defun rat-kingdom-agent-shell--gh-makes-refs-p (words)
+  "Return non-nil if WORDS, the arguments after `gh', can make a ref.
+That is `release create' (or its alias `new') without `--verify-tag',
+which makes the tag on GitHub if it does not exist, with options before
+either word, or `api' with \"git/refs\" or \"git/tags\", in any
+case, in one of its arguments."
+  (cl-flet ((skip-options ()
+              (while (and words (string-prefix-p "-" (car words)))
+                (when (member (car words) '("-R" "--repo"))
+                  (pop words))
+                (pop words))))
+    (skip-options)
+    (pcase (pop words)
+      ("release" (skip-options)
+       (and (member (car words) '("create" "new"))
+            (not (seq-some (lambda (word)
+                             (member word '("--verify-tag" "--verify-tag=true")))
+                           (cdr words)))))
+      ("api" (let ((case-fold-search t))
+               (seq-some (lambda (word)
+                           (string-match-p "git/\\(refs\\|tags\\)" word))
+                         words))))))
+
 (defun rat-kingdom-agent-shell--publishes-p (words depth &optional king)
   "Return non-nil if the simple command WORDS pushes or runs gh.
 DEPTH is how many shells deep WORDS is.  If KING is non-nil, gh counts
-only if it merges a pull request."
+only if it merges a pull request or can make a ref; see
+`rat-kingdom-agent-shell--gh-merges-p' and
+`rat-kingdom-agent-shell--gh-makes-refs-p'."
   (let ((all words))
     ;; Skip assignments, and the words that come before a command's name.
     (while (and words
@@ -496,7 +521,8 @@ only if it merges a pull request."
     (let ((name (and words (file-name-nondirectory (car words)))))
       (or (and (equal name "gh")
                (or (not king)
-                   (rat-kingdom-agent-shell--gh-merges-p (cdr words))))
+                   (rat-kingdom-agent-shell--gh-merges-p (cdr words))
+                   (rat-kingdom-agent-shell--gh-makes-refs-p (cdr words))))
           ;; git anywhere, so that `xargs -n1 git push' is seen too.
           (cl-loop for tail on all
                    thereis (and (equal (file-name-nondirectory (car tail)) "git")
@@ -518,8 +544,9 @@ only if it merges a pull request."
 This is a guard, not a parser: it sees `git push' with Git's global
 options before it, after `cd x &&', in a pipe, in `$(...)', and in
 `sh -c'.  DEPTH is how many shells deep TEXT is.  If KING is non-nil,
-TEXT is the king's, and gh counts only if it merges a pull request;
-see `rat-kingdom-agent-shell--gh-merges-p'."
+TEXT is the king's, and gh counts only if it merges a pull request or
+can make a ref; see `rat-kingdom-agent-shell--gh-merges-p' and
+`rat-kingdom-agent-shell--gh-makes-refs-p'."
   (let ((depth (or depth 0)))
     (and (< depth 4)
          (or (cl-some (lambda (words)
@@ -549,7 +576,8 @@ see `rat-kingdom-agent-shell--gh-merges-p'."
 (defun rat-kingdom-agent-shell--refuse (permission &optional king)
   "Refuse PERMISSION if it asks to run a command that pushes or runs gh.
 If KING is non-nil, it is the king's, and a gh command is refused only
-if it merges a pull request.  Return `refused' if it was refused,
+if it merges a pull request or can make a ref.  Return `refused' if it
+was refused,
 `unanswered' if it should have been but offers no way to refuse, and
 nil if it is none of these."
   (when-let* ((command (rat-kingdom-agent-shell--command permission))
